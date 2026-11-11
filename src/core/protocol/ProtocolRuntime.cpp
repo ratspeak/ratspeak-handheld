@@ -519,7 +519,7 @@ size_t ProtocolRuntime::propagationNodes(handheld::propagation::NodeView* out, s
         auto& view = out[count++]; view = {};
         std::memcpy(view.address, node->address, 16);
         std::memcpy(view.name, node->name, sizeof view.name);
-        view.cost = node->cost; view.hops = node->hops; view.interface = node->interface;
+        view.cost = uint8_t((node->costFp + 255u) / 256u); view.hops = node->hops; view.interface = node->interface;
         view.active = active && !std::memcmp(active->address, node->address, 16);
         view.usable = handheld::propagation::Nodes::usable(*node, now);
     }

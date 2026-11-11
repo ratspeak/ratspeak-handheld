@@ -719,7 +719,8 @@ void RustRrcEngine::loop() {
             if (_link.valid()) { RustEntropy::fill(_observation,sizeof _observation);_status.phase = Phase::Connecting; _deadline = time + wait(8); changed(); }
         } else if (!_pathRequested) {
             uint8_t tag[16]; RustEntropy::fill(tag, sizeof tag);
-            _pathRequested = rs_handheld_rns_request_path(_d.ctx, _status.hub, tag, 0, time) == RS_HANDHELD_OK;
+            const auto requested = rs_handheld_rns_request_path(_d.ctx, _status.hub, tag, 0, time);
+            _pathRequested = requested == RS_HANDHELD_OK || requested == RS_HANDHELD_PENDING;
         }
     }
     if (_status.phase == Phase::Connecting && _d.links->rrcActive(_link)) {

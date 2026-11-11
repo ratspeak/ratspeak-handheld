@@ -138,11 +138,15 @@ pub unsafe extern "C" fn rs_handheld_rns_announce(
 
 /// Parse + validate an announce `payload` against `dest`/`context_flag` (+ optional first-seen
 /// `known` key) and fill `ev`. Shared by `rs_handheld_rns_announce_ingest` and the packet-ingress path.
+/// `stamp_cost_fp` is the announce stamp cost to check (`None`: stamps are not checked); the event
+/// carries the app_data upstream remembers, with the stamp extension removed only when it validated
+/// (Identity.py:838-866@1.6.0).
 pub(super) fn fill_announce_event(
     payload: &[u8],
     dest: &[u8; DESTINATION_LENGTH],
     context_flag: bool,
     known: Option<&[u8; PUBLIC_KEY_LENGTH]>,
+    stamp_cost_fp: Option<u16>,
     ev: &mut RsHandheldAnnounceEvent,
 ) -> RsHandheldStatus {
     let view = match AnnounceView::parse(payload, context_flag, RS_HANDHELD_ANNOUNCE_MAX_APP_DATA) {
@@ -176,9 +180,13 @@ pub(super) fn fill_announce_event(
             ev.ratchet = [0u8; RATCHET_LEN];
         }
     }
+    let stamp = stamp_cost_fp
+        .map(|cost_fp| view.check_stamp(dest, cost_fp))
+        .unwrap_or_default();
+    let app_data = stamp.app_data(view.signed_app_data);
     ev.app_data = [0u8; RS_HANDHELD_ANNOUNCE_MAX_APP_DATA];
-    ev.app_data[..view.app_data.len()].copy_from_slice(view.app_data);
-    ev.app_data_len = view.app_data.len() as u32;
+    ev.app_data[..app_data.len()].copy_from_slice(app_data);
+    ev.app_data_len = app_data.len() as u32;
     RsHandheldStatus::Ok
 }
 
@@ -225,7 +233,11 @@ pub unsafe extern "C" fn rs_handheld_rns_announce_ingest(
             Some(unsafe { &*known_public_key })
         };
         let ev = unsafe { &mut *out_event };
-        fill_announce_event(data, dest, context_flag != 0, known, ev)
+        let policy = StampPolicy::DEFAULT;
+        let stamp_cost_fp = policy
+            .stamps_enabled
+            .then(|| policy.interface_destination_cost_fp(None));
+        fill_announce_event(data, dest, context_flag != 0, known, stamp_cost_fp, ev)
     })
 }
 

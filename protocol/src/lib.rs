@@ -60,6 +60,8 @@ use rns_lite_core::resource::{
     self as rns_resource, InboundResource, OutboundResource, PartRequestView, ResourceAdv,
     ResourceError,
 };
+use rns_lite_core::stamps::StampPolicy;
+use rns_lite_core::transport::PathRequestOutcome;
 use rns_lite_core::wire::{
     DestinationType, HeaderType, PacketContext, PacketFlags, PacketHeader, PacketType, PacketView,
     TransportType, build_packet, packet_hash,
@@ -115,7 +117,7 @@ const ACTIVE_CONFIG: LiteConfig = LiteConfig::ESP32_LORA_TRANSPORT_MICRO;
 const _: () = {
     assert!(RS_HANDHELD_PROFILE_SMALL == 0);
     assert!(RS_HANDHELD_PROFILE_MICRO == 1);
-    assert!(core::mem::size_of::<rns_lite_core::MicroNode>() <= 32 * 1024);
+    assert!(core::mem::size_of::<rns_lite_core::MicroNode>() <= 33 * 1024);
 };
 
 /// Announce field sizes (fixed by the Reticulum wire format).
@@ -143,6 +145,8 @@ pub enum RsHandheldStatus {
     /// The LXMF payload decrypted far enough to identify its source, but neither the durable
     /// known-destination table nor the volatile path table has that source's public key.
     ErrSourceUnknown = 7,
+    /// Accepted but not complete yet: the request waits for local work (a stamp) before it is sent.
+    Pending = 8,
     ErrInternal = 255,
 }
 
@@ -157,6 +161,7 @@ const _: () = {
     assert!(RsHandheldStatus::ErrUnsupported as i32 == 5);
     assert!(RsHandheldStatus::ErrRetry as i32 == 6);
     assert!(RsHandheldStatus::ErrSourceUnknown as i32 == 7);
+    assert!(RsHandheldStatus::Pending as i32 == 8);
     assert!(RsHandheldStatus::ErrInternal as i32 == 255);
 };
 
@@ -497,3 +502,6 @@ mod tests;
 
 #[cfg(test)]
 mod ratchet_tests;
+
+#[cfg(test)]
+mod stamp_abi_tests;

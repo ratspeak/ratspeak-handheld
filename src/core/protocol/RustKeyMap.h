@@ -23,7 +23,7 @@ public:
     bool recall(const uint8_t destHash[16], uint8_t out[64]);
     size_t size() const;
     void learnCost(const rs_handheld_announce_event_t&, uint64_t wallSecs, uint64_t nowMs);
-    bool recallCost(const uint8_t destination[16], uint64_t wallSecs, uint64_t nowMs, uint8_t& cost) const {
+    bool recallCost(const uint8_t destination[16], uint64_t wallSecs, uint64_t nowMs, uint16_t& cost) const {
         return _costs.get(destination, wallSecs, nowMs, cost);
     }
 

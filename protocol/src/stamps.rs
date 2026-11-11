@@ -7,18 +7,23 @@ pub struct RsHandheldStamp {
 }
 const _: () = assert!(core::mem::size_of::<RsHandheldStamp>() <= 384);
 
+/// Highest stamp cost a job accepts, 20.0 in 8.8 fixed point.
+pub const RS_HANDHELD_STAMP_COST_MAX_FP: u16 = 20 * 256;
+
 #[repr(C)]
 pub struct RsHandheldStampProgress {
     pub attempts: u64,
     pub stamp: [u8; 32],
     pub completed_rounds: u16,
     pub total_rounds: u16,
-    pub value: u16,
+    /// Stamp value in 8.8 fixed point, saturated at `u16::MAX`.
+    pub value_fp: u16,
     /// 0 preparing, 1 searching, 2 complete, 3 exhausted, 4 cancelled.
     pub state: u8,
 }
 
-/// Start a bounded job (kind 0 recipient, 1 propagation). The runtime owns at
+/// Start a bounded job (kind 0 recipient, 1 propagation) for `cost_fp`, a cost in 8.8 fixed
+/// point (256 per unit, at most 20.0). The runtime owns at
 /// most one, additionally limits elapsed time, and destroys it on every exit.
 /// No ephemeral encryption key or plaintext is retained in this job.
 ///
@@ -30,7 +35,7 @@ pub struct RsHandheldStampProgress {
 pub unsafe extern "C" fn rs_handheld_stamp_create(
     material: *const [u8; 32],
     kind: u8,
-    cost: u8,
+    cost_fp: u16,
     seed: *const [u8; 32],
     attempt_limit: u64,
     out: *mut *mut RsHandheldStamp,
@@ -44,13 +49,23 @@ pub unsafe extern "C" fn rs_handheld_stamp_create(
         {
             return RsHandheldStatus::ErrInvalidArg;
         }
-        if cost > 20 {
+        if cost_fp > RS_HANDHELD_STAMP_COST_MAX_FP {
             return RsHandheldStatus::ErrUnsupported;
         }
         let kind = if kind == 0 {
             StampKind::Message
         } else {
             StampKind::Propagation
+        };
+        // SAFETY: checked 32-byte inputs.
+        let Ok(search) = StampSearch::new_fp(
+            unsafe { *material },
+            kind,
+            cost_fp,
+            unsafe { *seed },
+            attempt_limit,
+        ) else {
+            return RsHandheldStatus::ErrUnsupported;
         };
         let layout = core::alloc::Layout::new::<RsHandheldStamp>();
         // SAFETY: nonzero layout; initialize before exposing the fallible allocation.
@@ -59,9 +74,7 @@ pub unsafe extern "C" fn rs_handheld_stamp_create(
             return RsHandheldStatus::ErrInternal;
         }
         unsafe {
-            raw.write(RsHandheldStamp {
-                search: StampSearch::new(*material, kind, cost, *seed, attempt_limit),
-            });
+            raw.write(RsHandheldStamp { search });
             *out = raw;
         }
         RsHandheldStatus::Ok
@@ -93,7 +106,7 @@ pub unsafe extern "C" fn rs_handheld_stamp_step(
             stamp: [0; 32],
             completed_rounds: 0,
             total_rounds: 0,
-            value: 0,
+            value_fp: 0,
             state: 0,
         };
         match progress {
@@ -105,7 +118,7 @@ pub unsafe extern "C" fn rs_handheld_stamp_step(
             Progress::Complete { stamp, value } => {
                 result.state = 2;
                 result.stamp = stamp;
-                result.value = value as u16;
+                result.value_fp = u16::try_from(value).unwrap_or(u16::MAX);
             }
             Progress::Exhausted => result.state = 3,
             Progress::Cancelled => result.state = 4,
@@ -156,7 +169,7 @@ mod tests {
             stamp: [0; 32],
             completed_rounds: 0,
             total_rounds: 0,
-            value: 0,
+            value_fp: 0,
             state: 99,
         }
     }
@@ -166,12 +179,12 @@ mod tests {
             let mut job = core::ptr::null_mut();
             let mut out = progress();
             assert_eq!(
-                rs_handheld_stamp_create(&[1; 32], 1, 21, &[2; 32], 10, &mut job),
+                rs_handheld_stamp_create(&[1; 32], 1, 20 * 256 + 1, &[2; 32], 10, &mut job),
                 RsHandheldStatus::ErrUnsupported
             );
             assert!(job.is_null());
             assert_eq!(
-                rs_handheld_stamp_create(&[1; 32], 1, 16, &[2; 32], 10, &mut job),
+                rs_handheld_stamp_create(&[1; 32], 1, 16 * 256, &[2; 32], 10, &mut job),
                 RsHandheldStatus::Ok
             );
             assert_eq!(
@@ -200,9 +213,23 @@ mod tests {
                 rs_handheld_stamp_create(&[1; 32], 1, 0, &[2; 32], 0, &mut job),
                 RsHandheldStatus::Ok
             );
+            // No attempts allowed: exhausted at once, and the terminal state is stable.
             rs_handheld_stamp_step(job, 0, 0, &mut out);
-            assert_eq!(out.state, 2);
-            assert_eq!(out.stamp, [0; 32]);
+            assert_eq!(out.state, 3);
+            rs_handheld_stamp_cancel(job);
+            rs_handheld_stamp_step(job, 0, 0, &mut out);
+            assert_eq!(out.state, 3);
+            rs_handheld_stamp_destroy(job);
+            // Cost zero still prepares the workblock, then completes with the seed.
+            assert_eq!(
+                rs_handheld_stamp_create(&[1; 32], 1, 0, &[2; 32], 1, &mut job),
+                RsHandheldStatus::Ok
+            );
+            for _ in 0..250 {
+                rs_handheld_stamp_step(job, 4, 0, &mut out);
+            }
+            rs_handheld_stamp_step(job, 0, 1, &mut out);
+            assert_eq!((out.state, out.stamp), (2, [2; 32]));
             rs_handheld_stamp_cancel(job);
             rs_handheld_stamp_step(job, 0, 0, &mut out);
             assert_eq!(out.state, 2);
@@ -215,7 +242,7 @@ mod tests {
             let mut job = core::ptr::null_mut();
             let mut out = progress();
             assert_eq!(
-                rs_handheld_stamp_create(&[3; 32], 1, 8, &[4; 32], 8192, &mut job),
+                rs_handheld_stamp_create(&[3; 32], 1, 8 * 256 + 128, &[4; 32], 8192, &mut job),
                 RsHandheldStatus::Ok
             );
             for _ in 0..250 {
@@ -228,14 +255,15 @@ mod tests {
                     break;
                 }
             }
-            let mut trusted = StampSearch::new([3; 32], StampKind::Propagation, 8, [4; 32], 8192);
+            let mut trusted =
+                StampSearch::new([3; 32], StampKind::Propagation, 8.5, [4; 32], 8192).unwrap();
             trusted.step(1000, 0);
             let expected = trusted.step(0, 8192);
             assert_eq!(
                 expected,
                 Progress::Complete {
                     stamp: out.stamp,
-                    value: u32::from(out.value)
+                    value: u32::from(out.value_fp)
                 }
             );
             assert_eq!(out.attempts, trusted.attempts());

@@ -1,7 +1,7 @@
 //! Caller-owned live voice state. No codec/PCM allocations occur in the bridge.
 use super::*;
 use lxst_embedded::{
-    CallRole, EndReason, Event, Profile, ProfileSet, Session, SessionConfig, Signal,
+    CallRole, CallTimes, EndReason, Event, Profile, ProfileSet, Session, SessionConfig, Signal,
     TelephonyAction,
 };
 use zeroize::Zeroize;
@@ -392,6 +392,31 @@ fn end_reason(value: u32) -> Option<EndReason> {
         _ => return None,
     })
 }
+/// Flatten session events into ABI events. A signal pair becomes two consecutive kind-1 events,
+/// which the owner sends together in one packet as upstream does on RINGING.
+fn event_views(events: &[Event], out: &mut [RsHandheldVoiceEvent; 8]) -> Option<u32> {
+    let mut count = 0usize;
+    let mut push = |view: RsHandheldVoiceEvent| -> Option<()> {
+        *out.get_mut(count)? = view;
+        count += 1;
+        Some(())
+    };
+    for event in events {
+        if let Event::Transition(TelephonyAction::SendSignalPair(first, second)) = event {
+            push(RsHandheldVoiceEvent {
+                kind: 1,
+                value: first.wire_value(),
+            })?;
+            push(RsHandheldVoiceEvent {
+                kind: 1,
+                value: second.wire_value(),
+            })?;
+        } else {
+            push(event_view(event))?;
+        }
+    }
+    Some(count as u32)
+}
 fn event_view(event: &Event) -> RsHandheldVoiceEvent {
     let (kind, value) = match event {
         Event::Capture(on) => (20, u32::from(*on)),
@@ -411,6 +436,9 @@ fn event_view(event: &Event) -> RsHandheldVoiceEvent {
             TelephonyAction::RingIncomingCall => (11, 0),
             TelephonyAction::SwitchProfile(profile) => (12, profile.wire_value()),
             TelephonyAction::IgnoreSignal(signal) => (13, signal.wire_value()),
+            TelephonyAction::SelectMode(mode) => (14, u32::from(mode.wire_value())),
+            TelephonyAction::SwitchMode(mode) => (15, u32::from(mode.wire_value())),
+            TelephonyAction::SendSignalPair(..) => unreachable!("flattened by event_views"),
         },
     };
     RsHandheldVoiceEvent { kind, value }
@@ -474,6 +502,7 @@ pub unsafe extern "C" fn rs_handheld_voice_session_init(
                 preferred,
                 capture: capture == 1,
                 playback: playback == 1,
+                times: CallTimes::DEFAULT,
             },
             now_ms,
         ) {
@@ -538,12 +567,12 @@ pub unsafe extern "C" fn rs_handheld_voice_session_apply(
             flags: u32::from(session.media_ready())
                 | (u32::from(session.transmitting()) << 1)
                 | (u32::from(session.playback_allowed()) << 2),
-            event_count: events.as_slice().len() as u32,
             ..Default::default()
         };
-        for (out, event) in result.events.iter_mut().zip(events.as_slice()) {
-            *out = event_view(event);
-        }
+        let Some(count) = event_views(events.as_slice(), &mut result.events) else {
+            return RsHandheldStatus::ErrCapacity;
+        };
+        result.event_count = count;
         unsafe { *out = result };
         RsHandheldStatus::Ok
     })
@@ -1105,6 +1134,51 @@ mod tests {
             assert_eq!(result.events[0].value, 0);
             assert_eq!(result.ended, 8);
             assert_eq!(result.flags, 0);
+        }
+    }
+    #[test]
+    fn ringing_signal_pair_reaches_the_owner_as_consecutive_signals() {
+        let storage = Storage::new(
+            rs_handheld_voice_session_size(),
+            rs_handheld_voice_session_align(),
+        );
+        let mut result = RsHandheldVoiceResult::default();
+        unsafe {
+            assert_eq!(
+                rs_handheld_voice_session_init(
+                    storage.pointer,
+                    storage.layout.size(),
+                    0,
+                    0x20,
+                    1,
+                    1,
+                    1,
+                    0
+                ),
+                RsHandheldStatus::Ok
+            );
+            // Link ready, peer verified, then the callee reports AVAILABLE.
+            for (op, arg) in [(1, 0), (2, 0), (4, 3)] {
+                assert_eq!(
+                    rs_handheld_voice_session_apply(storage.pointer, op, arg, 0, 1, &mut result),
+                    RsHandheldStatus::Ok
+                );
+            }
+            assert_eq!(
+                rs_handheld_voice_session_apply(storage.pointer, 4, 4, 0, 2, &mut result),
+                RsHandheldStatus::Ok
+            );
+            let events = &result.events[..result.event_count as usize];
+            let signals: Vec<u32> = events
+                .iter()
+                .filter(|e| e.kind == 1)
+                .map(|e| e.value)
+                .collect();
+            // Profile then mode in one RINGING reply, as LXST 0.6.0 sends them.
+            assert_eq!(signals, [0xFF + 0x20, 0xF0 + 0x01]);
+            let first = events.iter().position(|e| e.kind == 1).unwrap();
+            assert_eq!(events[first + 1].kind, 1);
+            assert!(events.iter().any(|e| e.kind == 14 && e.value == 1));
         }
     }
 }

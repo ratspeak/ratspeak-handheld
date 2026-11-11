@@ -570,9 +570,10 @@ pub unsafe extern "C" fn rs_handheld_rns_resource_request_build(
     })
 }
 
-/// RECEIVER: grow the receive/request window after a completed batch. `rate_bytes_per_sec` is the
-/// observed transfer rate, or 0 when unknown (neutral: tier counters untouched). The C++ owner
-/// calls this when a requested batch completes (it has the clock); the window bounds the next
+/// RECEIVER: grow the receive/request window after a completed batch, then count its rate:
+/// `bytes` of part data received for the request over `elapsed_ms` since it was sent, or 0 when
+/// unknown (neutral: tier counters untouched) (Resource.py:916-940@1.6.0). The C++ owner calls
+/// this when a requested batch completes (it has the clock); the window bounds the next
 /// `resource_request_build`. `ErrNotReady` if no inbound transfer is open.
 ///
 /// # Safety
@@ -580,7 +581,8 @@ pub unsafe extern "C" fn rs_handheld_rns_resource_request_build(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rs_handheld_rns_resource_window_grow(
     ctx: *mut RsHandheldRns,
-    rate_bytes_per_sec: u32,
+    bytes: u32,
+    elapsed_ms: u32,
 ) -> RsHandheldStatus {
     guard(|| {
         if ctx.is_null() {
@@ -589,7 +591,9 @@ pub unsafe extern "C" fn rs_handheld_rns_resource_window_grow(
         // SAFETY: `ctx` valid per the contract.
         match &mut unsafe { &mut *ctx }.resource_in {
             Some(r) => {
-                r.window.grow(rate_bytes_per_sec as usize);
+                r.window.grow();
+                r.window
+                    .on_window_drained(bytes as usize, u64::from(elapsed_ms));
                 RsHandheldStatus::Ok
             }
             None => RsHandheldStatus::ErrNotReady,

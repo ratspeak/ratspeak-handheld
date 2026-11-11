@@ -91,6 +91,14 @@ pub(super) fn is_lxmf_delivery_announce(payload: &[u8], context_flag: bool) -> b
     is_named_announce(payload, context_flag, LXMF_DELIVERY_NAME)
 }
 
+/// The announce stamp cost the node checks on `interface_id`, or `None` while stamps are off
+/// (Identity.py:838@1.6.0).
+fn stamp_cost_fp(node: &ActiveNode, interface_id: u8) -> Option<u16> {
+    node.stamp_policy()
+        .stamps_enabled
+        .then(|| node.interface_destination_cost_fp(interface_id))
+}
+
 fn is_named_announce(payload: &[u8], context_flag: bool, name: &str) -> bool {
     matches!(
         AnnounceView::parse(payload, context_flag, RS_HANDHELD_ANNOUNCE_MAX_APP_DATA),
@@ -280,14 +288,43 @@ pub(super) fn init_node_in<
     const TAGS: usize,
     const OUTBOUND: usize,
     const KNOWN_DESTINATIONS: usize,
+    const SCHEDULED: usize,
+    const PR_QUEUE: usize,
+    const PR_CACHE: usize,
 >(
     slot: &mut MaybeUninit<
-        LiteNode<PATHS, HASHES, ANNOUNCES, REVERSE, LINKS, TAGS, OUTBOUND, KNOWN_DESTINATIONS>,
+        LiteNode<
+            PATHS,
+            HASHES,
+            ANNOUNCES,
+            REVERSE,
+            LINKS,
+            TAGS,
+            OUTBOUND,
+            KNOWN_DESTINATIONS,
+            SCHEDULED,
+            Endpoint,
+            PR_QUEUE,
+            PR_CACHE,
+        >,
     >,
     config: LiteConfig,
     transport_id: [u8; DESTINATION_LENGTH],
 ) -> Result<
-    &mut LiteNode<PATHS, HASHES, ANNOUNCES, REVERSE, LINKS, TAGS, OUTBOUND, KNOWN_DESTINATIONS>,
+    &mut LiteNode<
+        PATHS,
+        HASHES,
+        ANNOUNCES,
+        REVERSE,
+        LINKS,
+        TAGS,
+        OUTBOUND,
+        KNOWN_DESTINATIONS,
+        SCHEDULED,
+        Endpoint,
+        PR_QUEUE,
+        PR_CACHE,
+    >,
     TransportError,
 > {
     LiteNode::<
@@ -299,6 +336,10 @@ pub(super) fn init_node_in<
         TAGS,
         OUTBOUND,
         KNOWN_DESTINATIONS,
+        SCHEDULED,
+        Endpoint,
+        PR_QUEUE,
+        PR_CACHE,
     >::validate_config(&config)?;
 
     /// Write `None` into every element of a `[Option<T>; N]` behind `arr`.
@@ -345,6 +386,17 @@ pub(super) fn init_node_in<
         addr_of_mut!((*p).interfaces).write(Endpoint::EMPTY);
         addr_of_mut!((*p).stats).write(TransportStats::default());
         addr_of_mut!((*p).clock_ms).write(0);
+        fill_none(addr_of_mut!((*p).path_request_times.entries));
+        fill_none(addr_of_mut!((*p).pending_local_path_requests.entries));
+        fill_none(addr_of_mut!((*p).inflight_path_requests.entries));
+        fill_none(addr_of_mut!((*p).announce_validations.entries));
+        addr_of_mut!((*p).announce_validations.next).write(0);
+        fill_none(addr_of_mut!((*p).pr_stamper.queue.entries));
+        addr_of_mut!((*p).pr_stamper.queue.head).write(0);
+        addr_of_mut!((*p).pr_stamper.queue.len).write(0);
+        fill_none(addr_of_mut!((*p).pr_stamper.cache.entries));
+        addr_of_mut!((*p).pr_stamper.cache.head).write(0);
+        addr_of_mut!((*p).pr_stamper.cache.len).write(0);
         // Every field is initialized: forming the reference is now sound.
         Ok(&mut *p)
     }
@@ -529,6 +581,7 @@ pub unsafe extern "C" fn rs_handheld_rns_packet_ingest_with_mode(
                                 &view.header.destination_hash,
                                 view.header.flags.context_flag,
                                 None,
+                                stamp_cost_fp(node, interface_id),
                                 ev,
                             );
                             if status != RsHandheldStatus::Ok {
@@ -1623,7 +1676,9 @@ pub unsafe extern "C" fn rs_handheld_rns_drop_path(
 
 /// Originate a path request for `destination_hash` and enqueue it (poll it via
 /// `rs_handheld_rns_outbound_select`). `tag` is a caller-supplied 16-byte random request tag.
-/// `ErrNotReady` if no node is open.
+/// `Ok` when queued; `Pending` when the stamp policy holds it for a path-request stamp (nothing
+/// is sent yet, Transport.py:3706-3720@1.6.0); `ErrCapacity` when the outbound or stamp queue
+/// refused it; `ErrNotReady` if no node is open.
 ///
 /// # Safety
 /// `ctx` live with an open node; `destination_hash` / `tag` 16 readable bytes.
@@ -1651,7 +1706,11 @@ pub unsafe extern "C" fn rs_handheld_rns_request_path(
             interface_id,
             now_ms,
         ) {
-            Ok(()) => RsHandheldStatus::Ok,
+            Ok(PathRequestOutcome::Queued) => RsHandheldStatus::Ok,
+            Ok(PathRequestOutcome::AwaitingStamp) => RsHandheldStatus::Pending,
+            Err(TransportError::StampQueueFull | TransportError::Backpressure) => {
+                RsHandheldStatus::ErrCapacity
+            }
             Err(_) => RsHandheldStatus::ErrInternal,
         }
     })
@@ -1727,7 +1786,8 @@ pub(super) fn known_destination_status(error: KnownDestinationError) -> RsHandhe
         | KnownDestinationError::DuplicateDestination => RsHandheldStatus::ErrCrypto,
         KnownDestinationError::InvalidHeader
         | KnownDestinationError::UnsupportedVersion
-        | KnownDestinationError::InvalidLength => RsHandheldStatus::ErrInvalidArg,
+        | KnownDestinationError::InvalidLength
+        | KnownDestinationError::InvalidLinkCost => RsHandheldStatus::ErrInvalidArg,
     }
 }
 

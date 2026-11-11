@@ -325,7 +325,8 @@ pub unsafe extern "C" fn rs_handheld_rns_link_proof_validate(
 /// Derive the 64-byte link session key (`signing(32) || encryption(32)`) into `out_key`. Both peers
 /// call this with their own ephemeral X25519 private key and the peer's ephemeral X25519 public key
 /// plus the shared `link_id`, and arrive at the identical key. The C++ owner stores `out_key` for the
-/// link's lifetime (and MUST zeroize it on close). Stateless. `ErrInvalidArg` on null.
+/// link's lifetime (and MUST zeroize it on close). Stateless. `ErrInvalidArg` on null;
+/// `ErrCrypto` for a low-order peer key, which upstream refuses before proving or activating.
 ///
 /// # Safety
 /// `my_x25519_priv`/`peer_x25519_pub` 32 readable bytes each; `link_id` 16; `out_key` 64 writable.
@@ -345,11 +346,13 @@ pub unsafe extern "C" fn rs_handheld_rns_link_derive(
             return RsHandheldStatus::ErrInvalidArg;
         }
         // SAFETY: non-null + correctly sized per the contract.
-        let keys = LinkKeys::derive(
+        let Ok(keys) = LinkKeys::derive(
             unsafe { &*my_x25519_priv },
             unsafe { &*peer_x25519_pub },
             unsafe { &*link_id },
-        );
+        ) else {
+            return RsHandheldStatus::ErrCrypto;
+        };
         unsafe { *out_key = *keys.combined() };
         RsHandheldStatus::Ok
     })

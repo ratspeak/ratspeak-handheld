@@ -165,7 +165,7 @@ size_t RustKeyMap::size() const {
 void RustKeyMap::loop(uint64_t nowMs) { flush(nowMs, false); }
 
 void RustKeyMap::learnCost(const rs_handheld_announce_event_t& event, uint64_t wallSecs, uint64_t nowMs) {
-    uint8_t known = 0, cost = 0;
+    uint8_t known = 0; uint16_t cost = 0;
     if (rs_handheld_lxmf_delivery_cost(event.app_data, event.app_data_len, &known, &cost) == RS_HANDHELD_OK)
         _costs.learn(event.destination_hash, known != 0, cost, wallSecs, nowMs);
 }

@@ -3,7 +3,7 @@ use core::ffi::CStr;
 
 // Test adapter for fully admitting a retained queue row. The firmware uses the same
 // select/ack ABI and keeps its own per-interface generations and retry state.
-unsafe fn take_test_outbound(
+pub(super) unsafe fn take_test_outbound(
     ctx: *mut RsHandheldRns,
     out: *mut u8,
     out_cap: usize,
@@ -401,7 +401,7 @@ const V_RAT_NO_RATCHET: &str = "8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1a
 const V_EMPTY_NO_RATCHET: &str = "8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285f29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd76ec60bc318e2c0f0d908a1a2a3a4a500499602d20e8907915c27f1e3583682ea8db429e79be165eff7128ae170f6b6f5d72a6d15408a7bb57e3fd89312fbdc60814df8679743b737a50b89bcd9046490a8789804";
 const V_RAT_WITH_RATCHET: &str = "8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285f29acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd76ec60bc318e2c0f0d908a1a2a3a4a500499602d20791f592e9fdf04d44d7e0e23500b6ccf035be69667647589967e6b612a13150da718acb19e9e08a063c72c54f872952f3033016b3b95a227db28906af289cd26de355e2a311a23283a510027595901f782998b222123aa2f482f31e2a523c0793c403526174c090";
 
-fn loaded_ctx() -> *mut RsHandheldRns {
+pub(super) fn loaded_ctx() -> *mut RsHandheldRns {
     let prv: [u8; 64] = unhex(INCREMENTING);
     let mut ctx: *mut RsHandheldRns = core::ptr::null_mut();
     assert_eq!(
@@ -711,7 +711,10 @@ const OTHER_PROFILE: i32 = if ACTIVE_PROFILE == RS_HANDHELD_PROFILE_SMALL {
 
 /// Heap slot for the active profile's node + placement open_transport into it.
 /// The returned Box OWNS the node memory: keep it alive until after shutdown.
-fn open_transport_into(ctx: *mut RsHandheldRns, enabled: i32) -> Box<MaybeUninit<ActiveNode>> {
+pub(super) fn open_transport_into(
+    ctx: *mut RsHandheldRns,
+    enabled: i32,
+) -> Box<MaybeUninit<ActiveNode>> {
     let mut buf = Box::<ActiveNode>::new_uninit();
     assert_eq!(
         unsafe {
@@ -874,6 +877,11 @@ fn placement_writer_covers_every_lite_field() {
         reverse,
         links,
         request_tags,
+        path_request_times: _,
+        pending_local_path_requests: _,
+        inflight_path_requests: _,
+        announce_validations: _,
+        pr_stamper: _,
         outbound,
         last_delivery_identity: _,
         retained_owner_mode: _,
@@ -1271,8 +1279,12 @@ fn propagation_announce_has_separate_event_and_never_resurrects_a_replay() {
         RsHandheldStatus::Ok
     );
     assert_eq!(
-        (parsed.enabled, parsed.stamp_cost, parsed.transfer_limit_kb),
-        (1, 16, 255)
+        (
+            parsed.enabled,
+            parsed.stamp_cost_fp,
+            parsed.transfer_limit_kb
+        ),
+        (1, 16 * 256, 255)
     );
     event.destination_hash = [0; 16];
     assert_eq!(
@@ -1434,7 +1446,8 @@ fn propagation_metadata_ffi_has_bounded_names_and_atomic_outputs() {
         unsafe { rs_handheld_lxmf_delivery_cost(core::ptr::null(), 0, &mut known, &mut cost) },
         RsHandheldStatus::Ok
     );
-    assert_eq!((known, cost), (0, 0));
+    // Upstream records an announce without app data as known with no cost (LXMF.py:183-184@1.3.0).
+    assert_eq!((known, cost), (1, 0));
     let nil = [0x92, 0xc0, 0xc0];
     assert_eq!(
         unsafe { rs_handheld_lxmf_delivery_cost(nil.as_ptr(), nil.len(), &mut known, &mut cost) },
@@ -1448,7 +1461,21 @@ fn propagation_metadata_ffi_has_bounded_names_and_atomic_outputs() {
         },
         RsHandheldStatus::Ok
     );
-    assert_eq!((known, cost), (1, 16));
+    assert_eq!((known, cost), (1, 16 * 256));
+    // A fractional slot 3 cost wins over the integer slot 1 (LXMF.py:192-195@1.3.0).
+    let fractional = [0x94, 0xc0, 14, 0x90, 0xcb, 0x40, 0x2b, 0, 0, 0, 0, 0, 0];
+    assert_eq!(
+        unsafe {
+            rs_handheld_lxmf_delivery_cost(
+                fractional.as_ptr(),
+                fractional.len(),
+                &mut known,
+                &mut cost,
+            )
+        },
+        RsHandheldStatus::Ok
+    );
+    assert_eq!((known, cost), (1, 13 * 256 + 128));
 }
 
 #[test]
@@ -1920,8 +1947,8 @@ fn transport_request_path_emits_wire_packet() {
 }
 
 #[test]
-fn transport_request_path_endpoint_only_omits_transport_id() {
-    // The actual rsDeck endpoint shape: transport_enabled = 0 -> no transport_id in the payload.
+fn transport_request_path_endpoint_carries_transport_id() {
+    // Every 1.6.0 node sends dest || transport_id || tag, endpoint or not (Transport.py:3702@1.6.0).
     let ctx = loaded_ctx();
     let _node = open_transport_into(ctx, 0);
     let dest = [0x11u8; 16];
@@ -1948,10 +1975,10 @@ fn transport_request_path_endpoint_only_omits_transport_id() {
         RsHandheldStatus::Ok
     );
     let view = PacketView::parse(&out[..len]).unwrap();
-    // payload = dest(16) || tag(16) — NO transport_id when endpoint-only.
-    assert_eq!(view.payload.len(), 32);
+    assert_eq!(view.payload.len(), 48);
     assert_eq!(&view.payload[..16], &dest);
-    assert_eq!(&view.payload[16..32], &tag);
+    assert_eq!(&view.payload[16..32], &TRANSPORT_ID);
+    assert_eq!(&view.payload[32..48], &tag);
     unsafe { rs_handheld_rns_shutdown(ctx) };
 }
 
@@ -2550,9 +2577,9 @@ fn checked_link_endpoint_admission_through_ffi() {
     );
     assert_eq!(zero_request, request);
 
-    // The raw parser is transit-capable, but the FFI boundary is AES256-only and
-    // selects exactly500 from a valid larger offer. It never mutates peer bytes.
-    for mtu in [0, 500, 501, 0x1f_ffff] {
+    // Any signalled MTU parses (Link.py:155-158,202-207@1.6.0); the FFI boundary is AES256-only
+    // and answers every offer with the base 500. It never mutates peer bytes.
+    for mtu in [0, 1, 499, 500, 501, 0x1f_ffff] {
         request[64..].copy_from_slice(&SignallingData::new(1, mtu).pack());
         let before = request;
         let mut public = [0; 32];
@@ -2578,8 +2605,6 @@ fn checked_link_endpoint_admission_through_ffi() {
     for (mode, mtu, expected) in [
         (0, 500, RsHandheldStatus::ErrUnsupported),
         (7, 500, RsHandheldStatus::ErrUnsupported),
-        (1, 499, RsHandheldStatus::ErrInvalidArg),
-        (1, 1, RsHandheldStatus::ErrInvalidArg),
     ] {
         request[64..].copy_from_slice(&SignallingData::new(mode, mtu).pack());
         let mut public = [0xa5; 32];
@@ -3071,7 +3096,7 @@ fn resource_negative_paths_through_ffi() {
         RsHandheldStatus::ErrNotReady
     );
     assert_eq!(
-        unsafe { rs_handheld_rns_resource_window_grow(rx, 0) },
+        unsafe { rs_handheld_rns_resource_window_grow(rx, 0, 0) },
         RsHandheldStatus::ErrNotReady
     );
     assert_eq!(
@@ -3251,7 +3276,7 @@ fn resource_negative_paths_through_ffi() {
 
     // Window ops are live once a transfer is open.
     assert_eq!(
-        unsafe { rs_handheld_rns_resource_window_grow(rx, 0) },
+        unsafe { rs_handheld_rns_resource_window_grow(rx, 0, 0) },
         RsHandheldStatus::Ok
     );
     assert_eq!(
@@ -4591,7 +4616,7 @@ fn voice_endpoint_admission_is_explicit_identity_bound_and_separate_from_deliver
         let mut scratch = [0; SIGNED_DATA_MAX];
         let announce = AnnounceView::parse(view.payload, false, MAX_ANNOUNCE_APP_DATA).unwrap();
         assert!(announce.validate(&dest, None, &mut scratch).is_ok());
-        assert!(announce.app_data.is_empty());
+        assert!(announce.signed_app_data.is_empty());
     }
     let mut request = dest.to_vec();
     request.extend([0x23; 16]);

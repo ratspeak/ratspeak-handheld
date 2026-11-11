@@ -1,6 +1,7 @@
 //! Checked propagation metadata and client primitives at the C boundary.
 
 use super::*;
+use lxmf_lite_core::stamp::{cost_to_fp, generation_cost_fp};
 
 /// Build a bounded Link `/get` request. operation 0=list, 1=fetch, 2=purge.
 /// Fetch includes no haves; purge must be authorized by durable local storage.
@@ -94,13 +95,16 @@ pub unsafe extern "C" fn rs_handheld_lxmf_response_view(
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RsHandheldPropagationNode {
-    pub timebase: u64,
+    pub timebase: i64,
     pub transfer_limit_kb: u64,
     pub sync_limit_kb: u64,
+    /// Costs in 8.8 fixed point (256 per unit). `stamp_cost_fp` is the cost an outbound
+    /// propagation stamp must meet, clamped to `0..=100` (LXMRouter.py:494-519@1.3.0);
+    /// flexibility and peering cost are display values, clamped to `0..=100`.
+    pub stamp_cost_fp: u16,
+    pub stamp_flex_fp: u16,
+    pub peering_cost_fp: u16,
     pub enabled: u8,
-    pub stamp_cost: u8,
-    pub stamp_flex: u8,
-    pub peering_cost: u8,
     /// UTF-8, at most 16 scalar values, with NUL termination; untrusted controls removed.
     pub name: [u8; 64],
 }
@@ -126,17 +130,22 @@ pub unsafe extern "C" fn rs_handheld_lxmf_propagation_node(
         let Some(node) = lxmf_lite_core::propagation::parse_node_announce(data) else {
             return RsHandheldStatus::ErrInvalidArg;
         };
+        let Some(stamp_cost_fp) = lxmf_lite_core::propagation::node_outbound_stamp_cost_fp(data)
+        else {
+            return RsHandheldStatus::ErrInvalidArg;
+        };
+        let display_fp = |cost: f64| cost_to_fp(cost).unwrap_or(0);
         let mut result = RsHandheldPropagationNode {
             timebase: node.timebase,
             transfer_limit_kb: node.transfer_limit_kb,
             sync_limit_kb: node.sync_limit_kb,
+            stamp_cost_fp,
+            stamp_flex_fp: display_fp(node.stamp_flex),
+            peering_cost_fp: display_fp(node.peering_cost),
             enabled: u8::from(node.enabled),
-            stamp_cost: node.stamp_cost,
-            stamp_flex: node.stamp_flex,
-            peering_cost: node.peering_cost,
             name: [0; 64],
         };
-        if let Some(name) = node.name.and_then(|n| core::str::from_utf8(n).ok()) {
+        if let Some(name) = node.name {
             let mut offset = 0;
             for ch in name.chars().filter(|ch| {
                 !ch.is_control() && !matches!(*ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
@@ -156,7 +165,9 @@ pub unsafe extern "C" fn rs_handheld_lxmf_propagation_node(
 }
 
 /// Return known recipient cost metadata. `known=0` for absent/malformed data;
-/// `known=1,cost=0` for an explicit nil cost. Never infer a free PN from this.
+/// `known=1,cost_fp=0` for an explicit nil cost. `cost_fp` is 8.8 fixed point; a cost upstream
+/// refuses to generate a stamp for (negative, NaN, above 100) is `u16::MAX`, which no stamp
+/// meets (LXMF.py:183-196@1.3.0, RNS/Stamps.py:254-261@1.6.0). Never infer a free PN from this.
 ///
 /// # Safety
 /// Non-null `data` is readable for `length` bytes; `known` and `cost` are writable
@@ -166,12 +177,12 @@ pub unsafe extern "C" fn rs_handheld_lxmf_delivery_cost(
     data: *const u8,
     length: usize,
     known: *mut u8,
-    cost: *mut u8,
+    cost_fp: *mut u16,
 ) -> RsHandheldStatus {
     guard(|| {
         if (data.is_null() && length != 0)
             || known.is_null()
-            || cost.is_null()
+            || cost_fp.is_null()
             || length > RS_HANDHELD_ANNOUNCE_MAX_APP_DATA
         {
             return RsHandheldStatus::ErrInvalidArg;
@@ -186,7 +197,9 @@ pub unsafe extern "C" fn rs_handheld_lxmf_delivery_cost(
         // SAFETY: caller's writable output bytes.
         unsafe {
             *known = u8::from(value.is_some());
-            *cost = value.flatten().unwrap_or(0);
+            *cost_fp = value
+                .flatten()
+                .map_or(0, |cost| generation_cost_fp(cost).unwrap_or(u16::MAX));
         }
         RsHandheldStatus::Ok
     })

@@ -12,7 +12,7 @@ class RustStampWork {
 public:
     enum class State : uint8_t { Idle, Preparing, Searching, Complete, Exhausted,
                                  Cancelled, TimedOut, Failed };
-    static constexpr uint8_t MaxCost = 20;
+    static constexpr uint16_t MaxCostFp = RS_HANDHELD_STAMP_COST_MAX_FP; // 8.8 fixed point
     static constexpr uint64_t DeadlineMs = 30000;
     static constexpr uint32_t SliceUs = 1000;
     RustStampWork() = default;
@@ -20,12 +20,12 @@ public:
     RustStampWork(const RustStampWork&) = delete;
     RustStampWork& operator=(const RustStampWork&) = delete;
 
-    bool start(const uint8_t material[32], uint8_t kind, uint8_t cost, uint64_t now) {
-        if (_job || !material || kind > 1 || cost > MaxCost) return false;
+    bool start(const uint8_t material[32], uint8_t kind, uint16_t costFp, uint64_t now) {
+        if (_job || !material || kind > 1 || costFp > MaxCostFp) return false;
         uint8_t seed[32]; RustEntropy::fill(seed, sizeof(seed));
         rs_handheld_stamp_t* job = nullptr;
-        const auto result = rs_handheld_stamp_create(material, kind, cost, seed,
-                                                     uint64_t{8} << cost, &job);
+        const auto result = rs_handheld_stamp_create(material, kind, costFp, seed,
+                                                     uint64_t{8} << ((costFp + 255u) / 256u), &job);
         if (result != RS_HANDHELD_OK) return false;
         _job = job; _born = now; _progress = {}; _maxSliceUs = 0;
         _state = State::Preparing;

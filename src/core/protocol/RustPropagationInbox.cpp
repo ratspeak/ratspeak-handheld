@@ -89,7 +89,7 @@ bool RustPropagationInbox::ensureLink() {
     if (!node || !Nodes::usable(*node, now) ||
         rs_handheld_rns_route(d.ctx, _node, now, &route) != RS_HANDHELD_OK ||
         route.kind != RS_HANDHELD_ROUTE_DIRECT || !d.pump->interfaceGeneration(route.interface_id)) {
-        if (node && node->cost > Nodes::MaxStampCost) { finish(Status::StampCostHigh); return false; }
+        if (node && node->costFp > Nodes::MaxStampCostFp) { finish(Status::StampCostHigh); return false; }
         if (now - _stepSince >= 60000) { finish(Status::Unavailable, true); return false; }
         if (now >= _requestAt) {
             uint8_t tag[16]; RustEntropy::fill(tag, sizeof tag);
@@ -190,7 +190,7 @@ void RustPropagationInbox::poll() {
                 if (memcmp(_node, settings.manual, 16)) _index = 0;
                 memcpy(_node, settings.manual, 16);
                 const auto* manual = d.propagation->find(_node);
-                if (manual && manual->cost > Nodes::MaxStampCost) { finish(Status::StampCostHigh); return; }
+                if (manual && manual->costFp > Nodes::MaxStampCostFp) { finish(Status::StampCostHigh); return; }
                 if (now >= _requestAt) {
                     uint8_t tag[16]; RustEntropy::fill(tag, sizeof tag);
                     rs_handheld_rns_request_path(d.ctx, _node, tag, 0, now); _requestAt = now + 10000;

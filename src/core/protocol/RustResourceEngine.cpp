@@ -334,7 +334,7 @@ bool RustResourceEngine::onLinkFrame(const uint8_t peerDest[16], const uint8_t l
             _in.reqRetriesLeft = MAX_PART_RETRIES;
             // A shrunken window or duplicate ADV can request fewer than four parts.
             if (_in.partsRemaining > 0 && --_in.partsRemaining == 0) {
-                rs_handheld_rns_resource_window_grow(_d.ctx, 0);
+                rs_handheld_rns_resource_window_grow(_d.ctx, 0, 0);
                 sendRequest();
             }
         }

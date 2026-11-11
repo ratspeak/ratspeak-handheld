@@ -61,6 +61,8 @@ typedef enum rs_handheld_status {
     RS_HANDHELD_ERR_RETRY = 6,
     /* The payload's source was identified, but no Rust-owned known-destination/path key exists. */
     RS_HANDHELD_ERR_SOURCE_UNKNOWN = 7,
+    /* Accepted but not complete yet: the request waits for local work (a stamp) before it is sent. */
+    RS_HANDHELD_PENDING = 8,
     RS_HANDHELD_ERR_INTERNAL = 255
 } rs_handheld_status_t;
 
@@ -72,13 +74,16 @@ typedef struct RsHandheldStamp rs_handheld_stamp_t;
 typedef struct rs_handheld_stamp_progress {
     uint64_t attempts;
     uint8_t stamp[32];
-    uint16_t completed_rounds, total_rounds, value;
+    uint16_t completed_rounds, total_rounds;
+    uint16_t value_fp; /* stamp value, 8.8 fixed point (256 per unit), saturated at 0xFFFF */
     uint8_t state; /* 0 preparing, 1 searching, 2 complete, 3 exhausted, 4 cancelled */
 } rs_handheld_stamp_progress_t;
-/* kind: 0 recipient, 1 propagation. Fresh CSPRNG seed. Cost <=20, attempts <=8388608.
+/* kind: 0 recipient, 1 propagation. Fresh CSPRNG seed. cost_fp is 8.8 fixed point (256 per
+ * unit), at most RS_HANDHELD_STAMP_COST_MAX_FP; attempts <=8388608.
  * Failure leaves *out unchanged. Serialize calls; buffers must be disjoint. */
+#define RS_HANDHELD_STAMP_COST_MAX_FP 5120u /* 20.0 */
 rs_handheld_status_t rs_handheld_stamp_create(const uint8_t material[32], uint8_t kind,
-    uint8_t cost, const uint8_t seed[32], uint64_t attempt_limit, rs_handheld_stamp_t **out);
+    uint16_t cost_fp, const uint8_t seed[32], uint64_t attempt_limit, rs_handheld_stamp_t **out);
 /* At most 4 preparation rounds or 1024 nonces. Zero budgets inspect progress. */
 rs_handheld_status_t rs_handheld_stamp_step(rs_handheld_stamp_t *job, uint16_t rounds,
     uint32_t attempts, rs_handheld_stamp_progress_t *out);
@@ -184,15 +189,17 @@ typedef struct rs_handheld_announce_event {
 } rs_handheld_announce_event_t;
 
 /* Parsed propagation announce metadata, after signature/binding acceptance.
- * Decimal KB limits; name is sanitized UTF-8 with NUL termination. */
+ * Decimal KB limits; name is sanitized UTF-8 with NUL termination. Costs are 8.8 fixed point
+ * (256 per unit) clamped to 0..100: stamp_cost_fp is the cost an outbound propagation stamp
+ * must meet (fractional slot 7 when present, else slot 5); flex and peering are display values. */
 typedef struct rs_handheld_propagation_node {
-    uint64_t timebase;
+    int64_t timebase;
     uint64_t transfer_limit_kb;
     uint64_t sync_limit_kb;
+    uint16_t stamp_cost_fp;
+    uint16_t stamp_flex_fp;
+    uint16_t peering_cost_fp;
     uint8_t enabled;
-    uint8_t stamp_cost;
-    uint8_t stamp_flex;
-    uint8_t peering_cost;
     uint8_t name[64];
 } rs_handheld_propagation_node_t;
 
@@ -205,9 +212,10 @@ rs_handheld_status_t rs_handheld_lxmf_get_request(double timestamp, uint8_t oper
 /* Exact request-bound RESPONSE envelope; returns an encoded-value span into input. */
 rs_handheld_status_t rs_handheld_lxmf_response_view(const uint8_t *data, size_t length,
     const uint8_t request_id[16], size_t *offset, size_t *value_length);
-/* known=0 means unknown; known=1,cost=0 means explicitly free recipient delivery. */
+/* known=0 means unknown; known=1,cost_fp=0 means explicitly free recipient delivery.
+ * cost_fp is 8.8 fixed point (256 per unit); 0xFFFF marks a cost no stamp can be generated for. */
 rs_handheld_status_t rs_handheld_lxmf_delivery_cost(const uint8_t *data, size_t length,
-                                                uint8_t *known, uint8_t *cost);
+                                                uint8_t *known, uint16_t *cost_fp);
 
 /* Build a signed lxmf.delivery announce_data for the active identity into `out` (capacity
  * out_cap); *out_len receives the byte length, out_dest_hash[16] the announce destination.
@@ -551,7 +559,10 @@ rs_handheld_status_t rs_handheld_rns_route(const rs_handheld_rns_t *ctx,
 rs_handheld_status_t rs_handheld_rns_drop_path(rs_handheld_rns_t *ctx,
                                             const uint8_t destination_hash[16]);
 /* Originate a path request for destination_hash[16] and queue it (poll via poll_outbound).
- * tag[16] is a caller-supplied random request tag. RS_HANDHELD_ERR_NOT_READY if no node is open. */
+ * tag[16] is a caller-supplied random request tag. RS_HANDHELD_OK when queued;
+ * RS_HANDHELD_PENDING when the stamp policy holds it for a path-request stamp (nothing is sent
+ * yet); RS_HANDHELD_ERR_CAPACITY when the outbound or stamp queue refused it (retry later);
+ * RS_HANDHELD_ERR_NOT_READY if no node is open. */
 rs_handheld_status_t rs_handheld_rns_request_path(rs_handheld_rns_t *ctx, const uint8_t destination_hash[16],
                                         const uint8_t tag[16], uint8_t interface_id,
                                         uint64_t now_ms);
@@ -999,7 +1010,8 @@ rs_handheld_status_t rs_handheld_rns_link_proof_validate(const uint8_t identity_
 /* Derive the 64-byte link session key (signing(32) || encryption(32)) into out_key. Both peers call
  * this with their own ephemeral X25519 private key + the peer's ephemeral X25519 public key + the
  * shared link_id and arrive at the identical key. The C++ owner stores out_key for the link's lifetime
- * and MUST zeroize it on close. Stateless. RS_HANDHELD_ERR_INVALID_ARG on NULL. */
+ * and MUST zeroize it on close. Stateless. RS_HANDHELD_ERR_INVALID_ARG on NULL;
+ * RS_HANDHELD_ERR_CRYPTO for a low-order peer key (out_key unchanged; refuse the link). */
 rs_handheld_status_t rs_handheld_rns_link_derive(const uint8_t my_x25519_priv[32],
                                        const uint8_t peer_x25519_pub[32], const uint8_t link_id[16],
                                        uint8_t out_key[64]);
@@ -1149,11 +1161,11 @@ rs_handheld_status_t rs_handheld_rns_resource_request_build(const rs_handheld_rn
                                                             size_t *out_len);
 
 /* RECEIVER window control (C++-owned timing; the window bounds the next request_build round).
- * Call grow when a requested batch completed — rate_bytes_per_sec is the observed transfer rate,
- * 0 when unknown (neutral) — and shrink on a request timeout. RS_HANDHELD_ERR_NOT_READY if no
- * inbound transfer is open. */
-rs_handheld_status_t rs_handheld_rns_resource_window_grow(rs_handheld_rns_t *ctx,
-                                                          uint32_t rate_bytes_per_sec);
+ * Call grow when a requested batch completed — bytes of part data received for that request over
+ * elapsed_ms since it was sent, both 0 when unknown (neutral) — and shrink on a request timeout.
+ * RS_HANDHELD_ERR_NOT_READY if no inbound transfer is open. */
+rs_handheld_status_t rs_handheld_rns_resource_window_grow(rs_handheld_rns_t *ctx, uint32_t bytes,
+                                                          uint32_t elapsed_ms);
 rs_handheld_status_t rs_handheld_rns_resource_window_shrink(rs_handheld_rns_t *ctx);
 
 /* RECEIVER: reassemble the completed transfer — Token-decrypt the parts with the link session

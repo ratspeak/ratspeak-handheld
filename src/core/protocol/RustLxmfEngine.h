@@ -142,7 +142,7 @@ private:
     void setStatus(Ticket, LXMFStatus);
     void finishRouteFailure(Ticket);
     bool beginRelay(Ticket);
-    bool directStamp(Ticket, uint8_t cost);
+    bool directStamp(Ticket, uint16_t costFp);
     void advanceRelay(Ticket);
     void prepareRelay(Ticket);
     bool settleRelayStorage(Ticket);
@@ -159,7 +159,7 @@ private:
         uint8_t recipientStamp[32]{}, nodeStamp[32]{}, packetHash[32]{};
         uint32_t waitMs = 0, nodeOwner = 0;
         Stage stage = Stage::Select;
-        uint8_t recipientCost = 0, nodeCost = 0, stampedCost = 0;
+        uint16_t recipientCost = 0, nodeCost = 0, stampedCost = 0; // 8.8 fixed point
         bool prepared = false, verified = false, emitted = false, packet = false;
         bool direct = false, haveRecipientStamp = false;
     };

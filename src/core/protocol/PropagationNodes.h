@@ -13,14 +13,16 @@ public:
     static constexpr size_t PerFamily = 5;
     static constexpr size_t Capacity = PerFamily * 2;
     static_assert(Capacity == NodeViewCapacity, "UI snapshot must cover both bounded node families");
-    static constexpr uint8_t MaxStampCost = 20;
+    static constexpr uint16_t MaxStampCostFp = 20 * 256; // 8.8 fixed point
     static constexpr uint64_t MetadataAge = 24ULL * 60 * 60 * 1000;
     struct Node {
-        uint64_t seen = 0, retryAt = 0, timebase = 0, transferBytes = 0;
+        uint64_t seen = 0, retryAt = 0, transferBytes = 0;
+        int64_t timebase = 0;
+        uint16_t costFp = 0;
         uint8_t address[16]{}, publicKey[64]{};
         char name[32]{};
         uint32_t interfaceGeneration = 0;
-        uint8_t interface = UINT8_MAX, hops = 0, cost = 0, failures = 0;
+        uint8_t interface = UINT8_MAX, hops = 0, failures = 0;
         bool used = false, enabled = false, routed = false;
     };
 
@@ -57,7 +59,7 @@ public:
     const Node* active() const { return _hasActive ? find(_active) : nullptr; }
     static bool usable(const Node& node, uint64_t now) {
         return node.used && node.enabled && node.routed && node.interfaceGeneration &&
-            node.cost <= MaxStampCost && node.transferBytes >= 256 &&
+            node.costFp <= MaxStampCostFp && node.transferBytes >= 256 &&
             now >= node.seen && now - node.seen <= MetadataAge && now >= node.retryAt;
     }
 
@@ -71,7 +73,7 @@ public:
                          metadata.timebase < previous->timebase)) return false;
         Node next = previous ? *previous : Node{};
         next.used = true; next.seen = now; next.timebase = metadata.timebase;
-        next.enabled = metadata.enabled != 0; next.cost = metadata.stamp_cost;
+        next.enabled = metadata.enabled != 0; next.costFp = metadata.stamp_cost_fp;
         if (metadata.transfer_limit_kb > UINT64_MAX / 1000) return false;
         next.transferBytes = metadata.transfer_limit_kb * 1000;
         std::memcpy(next.address, address, 16); std::memcpy(next.publicKey, key, 64);
@@ -143,7 +145,7 @@ private:
     static bool better(const Node& a, const Node& b, uint64_t now) {
         if (usable(a, now) != usable(b, now)) return usable(a, now);
         if (a.failures != b.failures) return a.failures < b.failures;
-        if (a.cost != b.cost) return a.cost < b.cost;
+        if (a.costFp != b.costFp) return a.costFp < b.costFp;
         if (a.hops != b.hops) return a.hops < b.hops;
         if (a.seen != b.seen) return a.seen > b.seen;
         return std::memcmp(a.address, b.address, 16) < 0;
