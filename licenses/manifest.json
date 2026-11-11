@@ -49,8 +49,8 @@
     "cargo_lock_sha256": "ef502d67c4b3de9b89e498897dd92a6547b618e4ceeff2cc844776f5d7358c49",
     "rust_toolchain": "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (1.95.0.0)",
     "lite_commits": {
-      "rsReticulumLite": "fdcefb9a1cc094dc041c24793b6e54857f783b7a",
-      "rsLXMFLite": "9c2dea70e8d341dc3c92f4afdb5f34afa98d53bc",
+      "rsReticulumLite": "f2d4b0d530e846fd28d06c0527199cdc791ead66",
+      "rsLXMFLite": "9db77f894691f53fe4be45bd1d24b6f494374cdd",
       "rsLXST": "9c70a9d67e4d67c2ece03b996a850c077e421cf8"
     },
     "source_notices": {
@@ -195,7 +195,7 @@
     "collector_sha256": "a483dbcf0c3c28fb83c4918a802a6f8a5d3c241f8b5f1e073f93b470bd59e1bf"
   },
   "bundle": "THIRD-PARTY.txt",
-  "bundle_sha256": "d33abd6db3b98afe76360969f3d9f1e1ae3c4a207231ecf647a9657163e04847",
+  "bundle_sha256": "ebeac5b434be4eaabb3a8e2a2d3d5c53b4502cc6415cf9f7bb03de724c090606",
   "components": [
     {
       "name": "aes",
@@ -9732,8 +9732,8 @@
     },
     {
       "name": "rsLXMFLite",
-      "version": "9c2dea70e8d341dc3c92f4afdb5f34afa98d53bc",
-      "source": "https://github.com/ratspeak/rsLXMFLite/tree/9c2dea70e8d341dc3c92f4afdb5f34afa98d53bc",
+      "version": "9db77f894691f53fe4be45bd1d24b6f494374cdd",
+      "source": "https://github.com/ratspeak/rsLXMFLite/tree/9db77f894691f53fe4be45bd1d24b6f494374cdd",
       "boards": [
         "tdeck",
         "tpager",
@@ -9746,7 +9746,7 @@
       "notices": [
         {
           "path": "LICENSE",
-          "source": "https://github.com/ratspeak/rsLXMFLite/blob/9c2dea70e8d341dc3c92f4afdb5f34afa98d53bc/LICENSE",
+          "source": "https://github.com/ratspeak/rsLXMFLite/blob/9db77f894691f53fe4be45bd1d24b6f494374cdd/LICENSE",
           "length": 1693,
           "sha256": "be4e1f9b8c7a740b1ddbcec6dfe3d88ca173fdaa74c41e553f0c94100f691e9f",
           "offset": 865595
@@ -9830,8 +9830,8 @@
     },
     {
       "name": "rsReticulumLite",
-      "version": "fdcefb9a1cc094dc041c24793b6e54857f783b7a",
-      "source": "https://github.com/ratspeak/rsReticulumLite/tree/fdcefb9a1cc094dc041c24793b6e54857f783b7a",
+      "version": "f2d4b0d530e846fd28d06c0527199cdc791ead66",
+      "source": "https://github.com/ratspeak/rsReticulumLite/tree/f2d4b0d530e846fd28d06c0527199cdc791ead66",
       "boards": [
         "tdeck",
         "tpager",
@@ -9844,7 +9844,7 @@
       "notices": [
         {
           "path": "LICENSE",
-          "source": "https://github.com/ratspeak/rsReticulumLite/blob/fdcefb9a1cc094dc041c24793b6e54857f783b7a/LICENSE",
+          "source": "https://github.com/ratspeak/rsReticulumLite/blob/f2d4b0d530e846fd28d06c0527199cdc791ead66/LICENSE",
           "length": 1703,
           "sha256": "e4e28af37fafcb8509fe2eb560b97aaf4799b57c9e8d742a15c2348c60dc753b",
           "offset": 901363

@@ -5,11 +5,11 @@
   "archive_toolchain": "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (1.95.0.0)",
   "sources": {
     "rsReticulumLite": {
-      "commit": "fdcefb9a1cc094dc041c24793b6e54857f783b7a",
+      "commit": "f2d4b0d530e846fd28d06c0527199cdc791ead66",
       "role": "firmware"
     },
     "rsLXMFLite": {
-      "commit": "9c2dea70e8d341dc3c92f4afdb5f34afa98d53bc",
+      "commit": "9db77f894691f53fe4be45bd1d24b6f494374cdd",
       "role": "firmware"
     },
     "rsReticulum": {
