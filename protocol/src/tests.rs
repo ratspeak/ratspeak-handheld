@@ -1840,6 +1840,17 @@ fn known_destination_ffi_roundtrips_complete_blob() {
 }
 
 #[test]
+fn header_known_destination_blob_cap_is_the_small_profile_capacity() {
+    let header = include_str!("../include/ratspeak_protocol.h");
+    let cap: usize = header
+        .lines()
+        .find_map(|line| line.strip_prefix("#define RS_HANDHELD_KNOWN_DESTINATIONS_BLOB_MAX "))
+        .and_then(|value| value.trim_end_matches('u').parse().ok())
+        .expect("header constant");
+    assert_eq!(cap, KnownDestinations::<128>::blob_capacity());
+}
+
+#[test]
 fn transport_announce_budget_drops_burst_but_exempts_path_responses() {
     let ctx = loaded_ctx();
     let _node = open_transport_into(ctx, 0);

@@ -10,9 +10,9 @@ namespace handheld {
 struct ResourceBudget {
     // Mirrors the Rust compile-time guards in protocol/src/lib.rs; openTransport
     // also checks the linked artifact's MICRO node against MicroNode.
-    static constexpr size_t MicroNode = 32 * 1024;
+    static constexpr size_t MicroNode = 33 * 1024;
     static constexpr size_t ProtocolContext = 10 * 1024;
-    static constexpr size_t ProtocolBase = 42 * 1024; // Context plus MICRO node
+    static constexpr size_t ProtocolBase = 43 * 1024; // Context plus MICRO node
     static constexpr size_t ResourceBuffer = 4096;
     static constexpr size_t ResourceDirections = 2;
     static constexpr size_t DirectCodecScratch = 4096;

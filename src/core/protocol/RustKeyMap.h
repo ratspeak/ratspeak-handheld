@@ -53,7 +53,7 @@ private:
     static constexpr uint64_t SAVE_INTERVAL_MS = 60000;
     static constexpr uint64_t BUSY_RETRY_MS = 1000;
     static constexpr size_t SMALL_BLOB_MAX = RS_HANDHELD_KNOWN_DESTINATIONS_BLOB_MAX;
-    static constexpr size_t MICRO_BLOB_MAX = 7 + 64 * 88;
+    static constexpr size_t MICRO_BLOB_MAX = 7 + 64 * 90; // Header plus 64 rows with their link cost.
     static constexpr const char* PATH_BLOB = "/transport/known_dests.bin";
     static constexpr const char* PATH_BLOB_BACKUP = "/transport/known_dests.bin.bak";
     static constexpr const char* PATH_LEGACY_JSON = "/transport/keymap.json";

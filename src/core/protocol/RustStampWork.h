@@ -22,6 +22,10 @@ public:
 
     bool start(const uint8_t material[32], uint8_t kind, uint16_t costFp, uint64_t now) {
         if (_job || !material || kind > 1 || costFp > MaxCostFp) return false;
+        if (costFp == 0) { // No work: upstream attaches no stamp at cost zero.
+            _born = now; _progress = {}; _maxSliceUs = 0; _state = State::Complete;
+            return true;
+        }
         uint8_t seed[32]; RustEntropy::fill(seed, sizeof(seed));
         rs_handheld_stamp_t* job = nullptr;
         const auto result = rs_handheld_stamp_create(material, kind, costFp, seed,
@@ -29,7 +33,7 @@ public:
         if (result != RS_HANDHELD_OK) return false;
         _job = job; _born = now; _progress = {}; _maxSliceUs = 0;
         _state = State::Preparing;
-        advance(0, 0); // Cost zero is a stable immediate result.
+        advance(0, 0);
         return _state != State::Failed;
     }
     void poll(uint64_t now) {

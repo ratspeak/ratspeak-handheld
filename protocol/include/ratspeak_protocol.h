@@ -343,7 +343,7 @@ typedef struct rs_handheld_route {
 
 /* Largest versioned known-destination blob (SMALL profile: 128 entries). MICRO blobs are smaller;
  * using this cap for both profiles keeps the persistence shim artifact-independent. */
-#define RS_HANDHELD_KNOWN_DESTINATIONS_BLOB_MAX 11271u
+#define RS_HANDHELD_KNOWN_DESTINATIONS_BLOB_MAX 11527u
 
 /* Open the transport node for the context IN PLACE in the CALLER-owned buffer buf[buf_len]:
  * transport_id[16] is this node's transport address, transport_enabled is 1 to participate as
