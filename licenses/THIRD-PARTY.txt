@@ -17480,8 +17480,8 @@ Licensed under the MIT license.
 The same license text is reproduced above under Arduino: Adafruit ST7735 and ST7789 Library / MIT permission and disclaimer.
 
 ========================================================================
-rsLXMFLite c6adb90ded8984d9735c0106705bf9715d38db59
-https://github.com/ratspeak/rsLXMFLite/tree/c6adb90ded8984d9735c0106705bf9715d38db59
+rsLXMFLite 9501dfff6e110f7b05720412fdd1f4c8d44d2448
+https://github.com/ratspeak/rsLXMFLite/tree/9501dfff6e110f7b05720412fdd1f4c8d44d2448
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17523,8 +17523,8 @@ SOFTWARE.
 
 
 ========================================================================
-rsLXST 9c70a9d67e4d67c2ece03b996a850c077e421cf8
-https://github.com/ratspeak/rsLXST/tree/9c70a9d67e4d67c2ece03b996a850c077e421cf8
+rsLXST 9f84f6e4665e149ab0ea3cc844736e85e1b380a2
+https://github.com/ratspeak/rsLXST/tree/9f84f6e4665e149ab0ea3cc844736e85e1b380a2
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17539,8 +17539,8 @@ For commercial licensing inquiries, contact license@unsigned.io
 
 
 ========================================================================
-rsLXST native Codec2 9c70a9d67e4d67c2ece03b996a850c077e421cf8
-https://github.com/ratspeak/rsLXST/tree/9c70a9d67e4d67c2ece03b996a850c077e421cf8/crates/lxst-codec2
+rsLXST native Codec2 9f84f6e4665e149ab0ea3cc844736e85e1b380a2
+https://github.com/ratspeak/rsLXST/tree/9f84f6e4665e149ab0ea3cc844736e85e1b380a2/crates/lxst-codec2
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -18186,8 +18186,8 @@ fn main() -> std::io::Result<()> {
 
 
 ========================================================================
-rsReticulumLite d634ea34ff0652ffff6ee9895ee97c405e7323fc
-https://github.com/ratspeak/rsReticulumLite/tree/d634ea34ff0652ffff6ee9895ee97c405e7323fc
+rsReticulumLite a4046454e2d0178682251f172c08195d669e92d5
+https://github.com/ratspeak/rsReticulumLite/tree/a4046454e2d0178682251f172c08195d669e92d5
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
