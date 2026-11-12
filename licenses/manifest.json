@@ -50,7 +50,7 @@
     "rust_toolchain": "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (1.95.0.0)",
     "lite_commits": {
       "rsReticulumLite": "36034d37b3bb0cdd9521ba6faff23d6eb502c940",
-      "rsLXMFLite": "8db19795fa6e051d64a528f0e6c756d303ee2096",
+      "rsLXMFLite": "9605a6e735269649719fc8f8d8395aaa90774bbf",
       "rsLXST": "db486651998c31b343fd65ff479767cdc2fd3115"
     },
     "source_notices": {
@@ -195,7 +195,7 @@
     "collector_sha256": "a483dbcf0c3c28fb83c4918a802a6f8a5d3c241f8b5f1e073f93b470bd59e1bf"
   },
   "bundle": "THIRD-PARTY.txt",
-  "bundle_sha256": "faef403dd239e1a2478cd7a44ad6d7a7dae4b60c25333b6df5303e170ffafaa7",
+  "bundle_sha256": "b6e7505de452d1f809a45c34b6a1c4d8ed7ca0fdaa190f4943a16891adbdfa92",
   "components": [
     {
       "name": "aes",
@@ -9732,8 +9732,8 @@
     },
     {
       "name": "rsLXMFLite",
-      "version": "8db19795fa6e051d64a528f0e6c756d303ee2096",
-      "source": "https://github.com/ratspeak/rsLXMFLite/tree/8db19795fa6e051d64a528f0e6c756d303ee2096",
+      "version": "9605a6e735269649719fc8f8d8395aaa90774bbf",
+      "source": "https://github.com/ratspeak/rsLXMFLite/tree/9605a6e735269649719fc8f8d8395aaa90774bbf",
       "boards": [
         "tdeck",
         "tpager",
@@ -9746,7 +9746,7 @@
       "notices": [
         {
           "path": "LICENSE",
-          "source": "https://github.com/ratspeak/rsLXMFLite/blob/8db19795fa6e051d64a528f0e6c756d303ee2096/LICENSE",
+          "source": "https://github.com/ratspeak/rsLXMFLite/blob/9605a6e735269649719fc8f8d8395aaa90774bbf/LICENSE",
           "length": 1693,
           "sha256": "be4e1f9b8c7a740b1ddbcec6dfe3d88ca173fdaa74c41e553f0c94100f691e9f",
           "offset": 865595

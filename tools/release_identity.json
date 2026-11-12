@@ -9,7 +9,7 @@
       "role": "firmware"
     },
     "rsLXMFLite": {
-      "commit": "8db19795fa6e051d64a528f0e6c756d303ee2096",
+      "commit": "9605a6e735269649719fc8f8d8395aaa90774bbf",
       "role": "firmware"
     },
     "rsReticulum": {
@@ -17,7 +17,7 @@
       "role": "trusted-validation"
     },
     "rsLXMF": {
-      "commit": "cdc8df4b01f050be11487b54554298b2e4bd742f",
+      "commit": "68fe75d34e24861f8f056a6fdc84ffca1039a8d3",
       "role": "trusted-validation"
     },
     "rsLXST": {
