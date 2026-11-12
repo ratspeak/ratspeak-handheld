@@ -17523,8 +17523,8 @@ SOFTWARE.
 
 
 ========================================================================
-rsLXST db486651998c31b343fd65ff479767cdc2fd3115
-https://github.com/ratspeak/rsLXST/tree/db486651998c31b343fd65ff479767cdc2fd3115
+rsLXST edc61874720f2e787734497be59de4243d6d7158
+https://github.com/ratspeak/rsLXST/tree/edc61874720f2e787734497be59de4243d6d7158
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17539,8 +17539,8 @@ For commercial licensing inquiries, contact license@unsigned.io
 
 
 ========================================================================
-rsLXST native Codec2 db486651998c31b343fd65ff479767cdc2fd3115
-https://github.com/ratspeak/rsLXST/tree/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2
+rsLXST native Codec2 edc61874720f2e787734497be59de4243d6d7158
+https://github.com/ratspeak/rsLXST/tree/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 

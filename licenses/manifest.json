@@ -51,7 +51,7 @@
     "lite_commits": {
       "rsReticulumLite": "36034d37b3bb0cdd9521ba6faff23d6eb502c940",
       "rsLXMFLite": "9605a6e735269649719fc8f8d8395aaa90774bbf",
-      "rsLXST": "db486651998c31b343fd65ff479767cdc2fd3115"
+      "rsLXST": "edc61874720f2e787734497be59de4243d6d7158"
     },
     "source_notices": {
       "src/boards/tdeck/audio/es7210/es7210.cpp": {
@@ -195,7 +195,7 @@
     "collector_sha256": "a483dbcf0c3c28fb83c4918a802a6f8a5d3c241f8b5f1e073f93b470bd59e1bf"
   },
   "bundle": "THIRD-PARTY.txt",
-  "bundle_sha256": "b6e7505de452d1f809a45c34b6a1c4d8ed7ca0fdaa190f4943a16891adbdfa92",
+  "bundle_sha256": "06cd24b9e1e53f1da8be2a767bcabbad010912b9dd9646ffe02b6231e6594beb",
   "components": [
     {
       "name": "aes",
@@ -9755,8 +9755,8 @@
     },
     {
       "name": "rsLXST",
-      "version": "db486651998c31b343fd65ff479767cdc2fd3115",
-      "source": "https://github.com/ratspeak/rsLXST/tree/db486651998c31b343fd65ff479767cdc2fd3115",
+      "version": "edc61874720f2e787734497be59de4243d6d7158",
+      "source": "https://github.com/ratspeak/rsLXST/tree/edc61874720f2e787734497be59de4243d6d7158",
       "boards": [
         "tdeck",
         "tpager",
@@ -9769,7 +9769,7 @@
       "notices": [
         {
           "path": "LICENSE",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/LICENSE",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/LICENSE",
           "length": 296,
           "sha256": "c593187a2c5294de0c9ac229f2c6f5b1aa9d4a771c974bbbd82824c4c1e98276",
           "offset": 867564
@@ -9778,8 +9778,8 @@
     },
     {
       "name": "rsLXST native Codec2",
-      "version": "db486651998c31b343fd65ff479767cdc2fd3115",
-      "source": "https://github.com/ratspeak/rsLXST/tree/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2",
+      "version": "edc61874720f2e787734497be59de4243d6d7158",
+      "source": "https://github.com/ratspeak/rsLXST/tree/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2",
       "boards": [
         "tdeck",
         "tpager",
@@ -9792,35 +9792,35 @@
       "notices": [
         {
           "path": "crates/lxst-codec2/NOTICE",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2/NOTICE",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2/NOTICE",
           "length": 2182,
           "sha256": "ff1ada84455bc83cd13a4313624a47661f367758784447842604f7c4b595a53c",
           "offset": 868187
         },
         {
           "path": "crates/lxst-codec2/licenses/LGPL-2.1.txt",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2/licenses/LGPL-2.1.txt",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2/licenses/LGPL-2.1.txt",
           "length": 26462,
           "sha256": "9ebb6f82b7380a62ac74c5f0322c88e6744dedf2ebe1f54d6f088282b39844bf",
           "offset": 870420
         },
         {
           "path": "crates/lxst-codec2/licenses/KISS-FFT-BSD-3-Clause.txt",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2/licenses/KISS-FFT-BSD-3-Clause.txt",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2/licenses/KISS-FFT-BSD-3-Clause.txt",
           "length": 1476,
           "sha256": "49eea0111dfb7038dc18f74034cc517690395ebac8f7768f999133b16e4bf064",
           "offset": 896946
         },
         {
           "path": "crates/lxst-codec2/licenses/upstream-Cargo.toml",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2/licenses/upstream-Cargo.toml",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2/licenses/upstream-Cargo.toml",
           "length": 623,
           "sha256": "939e2818dcb2945f52eceb71b37b512bf1796da53a05e0a69276d5a2e55f9eed",
           "offset": 898480
         },
         {
           "path": "crates/lxst-codec2/licenses/upstream-README.md",
-          "source": "https://github.com/ratspeak/rsLXST/blob/db486651998c31b343fd65ff479767cdc2fd3115/crates/lxst-codec2/licenses/upstream-README.md",
+          "source": "https://github.com/ratspeak/rsLXST/blob/edc61874720f2e787734497be59de4243d6d7158/crates/lxst-codec2/licenses/upstream-README.md",
           "length": 1909,
           "sha256": "76fee2b7d3455903f4246e7412ac230a856f58b098861c4c4c9dbdecd371f94a",
           "offset": 899160
