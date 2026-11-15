@@ -1994,6 +1994,48 @@ fn transport_request_path_endpoint_carries_transport_id() {
 }
 
 #[test]
+fn path_request_outcomes_map_to_firmware_statuses() {
+    let ctx = loaded_ctx();
+    let _node = open_transport_into(ctx, 0);
+    let dest = [0x11u8; 16];
+    assert_eq!(
+        unsafe { rs_handheld_rns_request_path(ctx, &dest, &[1; 16], 1, 1000) },
+        RsHandheldStatus::Ok
+    );
+    let mut out = [0u8; 600];
+    let (mut len, mut iface, mut reason) = (0usize, 0u8, -1);
+    assert_eq!(
+        unsafe {
+            take_test_outbound(
+                ctx,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut len,
+                &mut iface,
+                &mut reason,
+            )
+        },
+        RsHandheldStatus::Ok
+    );
+
+    // Under `stamp_prs` nothing is sent until a stamp exists (Transport.py:3706-3720@1.6.0).
+    let node = unsafe { (*ctx).node.unwrap().as_mut() };
+    let mut policy = node.stamp_policy();
+    policy.stamp_prs = true;
+    node.set_stamp_policy(policy);
+    let held = unsafe { rs_handheld_rns_request_path(ctx, &dest, &[2; 16], 1, 2000) };
+    // The micro profile keeps no stamp queue, so the request is refused for capacity.
+    let expected = if ACTIVE_PROFILE == RS_HANDHELD_PROFILE_MICRO {
+        RsHandheldStatus::ErrCapacity
+    } else {
+        RsHandheldStatus::Pending
+    };
+    assert_eq!(held, expected);
+    assert_eq!(node.outbound_len(), 0);
+    unsafe { rs_handheld_rns_shutdown(ctx) };
+}
+
+#[test]
 fn poll_outbound_undersized_buffer_preserves_frame() {
     // An undersized `out` must return ErrCapacity WITHOUT consuming the queued frame.
     let ctx = loaded_ctx();

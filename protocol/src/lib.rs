@@ -502,6 +502,3 @@ mod tests;
 
 #[cfg(test)]
 mod ratchet_tests;
-
-#[cfg(test)]
-mod stamp_abi_tests;
