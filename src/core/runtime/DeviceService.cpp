@@ -251,6 +251,7 @@ void DeviceService::pollSettings() {
         if (millis() - _lastIdentityRetry < 1000) return;
         _lastIdentityRetry = millis();
         const auto saved = SettingsTransaction::recover(_config, _identities, _sd, _flash);
+        if (saved.state == SettingsTransaction::State::Busy) return;
         if (!saved.complete()) { notice(saved.detail); return; }
     }
     if (_settingsSlot != ServiceMailbox::NoSlot) {
@@ -610,7 +611,8 @@ void DeviceService::execute(uint8_t slot) {
             _lastIdentityRetry = millis();
             notice(saved.detail);
         } else if (saved.complete()) { _settingsSlot = slot; finishSettings(slot); }
-        else complete(slot, Outcome::Failed, saved.detail);
+        else complete(slot, saved.state == SettingsTransaction::State::Busy ? Outcome::NotReady : Outcome::Failed,
+                      saved.detail);
         break;
     }
     case Operation::PropagationSync: {

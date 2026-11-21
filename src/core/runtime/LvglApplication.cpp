@@ -752,7 +752,8 @@ void handheld::lvgl_application::setup() {
     if (protocolRuntime.begin(&flash, &sdStore, &identityMgr, &messageStore, nullptr,
                           RS_HANDHELD_PROFILE_SMALL,
                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) {
-        if (!SettingsTransaction::recover(userConfig, identityMgr, sdStore, flash).complete()) {
+        if (!SettingsTransaction::recoverAtBoot(userConfig, identityMgr, sdStore, flash,
+                [] { lv_timer_handler(); delay(20); }).complete()) {
             lvBootScreen.showError("Settings recovery required.\nNo interfaces have started.");
             for (;;) { lv_timer_handler(); delay(20); }
         }

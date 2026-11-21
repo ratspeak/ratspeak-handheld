@@ -6,7 +6,8 @@
 // This stateless owner retains no candidate, strings, callback or retry queue.
 class SettingsTransaction {
 public:
-    enum class State : uint8_t { Complete, Pending, Invalid, RecoveryRequired };
+    // Busy: the storage worker holds the lease; nothing changed, retry later.
+    enum class State : uint8_t { Complete, Pending, Invalid, RecoveryRequired, Busy };
     struct Result {
         State state;
         const char* detail;
@@ -25,6 +26,15 @@ public:
     // A pending intent must match that exact active identity; never retarget it.
     static Result recover(UserConfig& effective, IdentityManager& identities,
         SDStore& sd, FlashStore& flash);
+    // Boot may wait out the storage worker; the running owner never does.
+    template<class Wait> static Result recoverAtBoot(UserConfig& effective, IdentityManager& identities,
+            SDStore& sd, FlashStore& flash, Wait wait) {
+        for (;;) {
+            const auto result = recover(effective, identities, sd, flash);
+            if (result.state != State::Busy) return result;
+            wait();
+        }
+    }
     static constexpr size_t PersistedLimit = UserConfig::SnapshotLimit;
 private:
     static Result settle(UserConfig& effective, UserConfig& candidate,

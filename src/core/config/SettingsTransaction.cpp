@@ -1,6 +1,7 @@
 #include "SettingsTransaction.h"
 #include "util/DisplayName.h"
 #include "runtime/TaskOwner.h"
+#include "storage/StorageLease.h"
 #include <cstring>
 
 namespace {
@@ -9,6 +10,7 @@ constexpr SettingsTransaction::Result Complete{State::Complete, "Settings saved"
 constexpr SettingsTransaction::Result Pending{State::Pending, "Settings committed; recovery pending"};
 constexpr SettingsTransaction::Result Recovery{State::RecoveryRequired, "Settings recovery required"};
 constexpr SettingsTransaction::Result NoMemory{State::Invalid, "Settings memory unavailable; retry"};
+constexpr SettingsTransaction::Result Busy{State::Busy, "Storage busy; try again"};
 
 bool sameBytes(const String& left, const String& right) {
     return left.length() == right.length() && (!left.length() ||
@@ -84,6 +86,9 @@ bool SettingsTransaction::matches(const UserConfig& config, const std::string& h
 SettingsTransaction::Result SettingsTransaction::apply(UserConfig& effective, UserConfig& candidate,
         IdentityManager& identities, SDStore& sd, FlashStore& flash) {
     handheld::assertDeviceOwner();
+    // One lease spans every record of the transaction; a busy worker is not a recovery.
+    handheld::storage::StorageLease lease;
+    if (!lease.held()) return Busy;
     if (&effective == &candidate) return {State::Invalid, "Settings candidate must be separate"};
     if (effective._recoveryRequired) return Recovery;
     if (effective._namePending) return Pending;
@@ -131,6 +136,8 @@ SettingsTransaction::Result SettingsTransaction::apply(UserConfig& effective, Us
 SettingsTransaction::Result SettingsTransaction::applyScalars(UserConfig& effective, UserScalars scalars,
         IdentityManager& identities, SDStore& sd, FlashStore& flash) {
     handheld::assertDeviceOwner();
+    handheld::storage::StorageLease lease;
+    if (!lease.held()) return Busy;
     if (effective._recoveryRequired) return Recovery;
     if (effective._namePending) return Pending;
     if (!scalars.propagation.valid()) return {State::Invalid, "Invalid propagation settings"};
@@ -180,6 +187,8 @@ SettingsTransaction::Result SettingsTransaction::settle(UserConfig& effective, U
 SettingsTransaction::Result SettingsTransaction::recover(UserConfig& effective, IdentityManager& identities,
         SDStore& sd, FlashStore& flash) {
     handheld::assertDeviceOwner();
+    handheld::storage::StorageLease lease;
+    if (!lease.held()) return Busy;
     if (effective._recoveryRequired) return Recovery;
     const int index = identities.activeIndex();
     if (!identities.validateSlot(index)) return Recovery;

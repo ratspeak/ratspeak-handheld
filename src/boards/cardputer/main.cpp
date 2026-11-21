@@ -689,7 +689,8 @@ void setup() {
     if (protocolRuntime.begin(&flash, &sdStore, &identityMgr, &messageStore, nullptr,
                           RS_HANDHELD_PROFILE_MICRO,
                           MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) {
-        if (!SettingsTransaction::recover(userConfig, identityMgr, sdStore, flash).complete()) {
+        if (!SettingsTransaction::recoverAtBoot(userConfig, identityMgr, sdStore, flash,
+                [] { delay(20); }).complete()) {
             bootScreen.setProgress(0.9f, "Settings error - no interfaces started");
             ui.render(); for (;;) delay(20);
         }
