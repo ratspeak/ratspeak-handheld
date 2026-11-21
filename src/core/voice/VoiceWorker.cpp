@@ -440,11 +440,14 @@ void VoiceWorker::runMemo(Impl& i) {
                 const auto code=rs_handheld_voice_codec_decode_frame(i.codec,packet.bytes+at,4,i.pcm,320);
                 const bool timely=timing(before,false);
                 if(code!=RS_HANDHELD_OK || !timely) {failure=timely?Code::AudioUnavailable:Code::SlowCodec;break;}
-                for(size_t offset=0;total>=i.resumeFrame && offset<320 && !i.stop && !cancelled();offset+=160)
+                size_t offset=0;
+                for(;total>=i.resumeFrame && offset<320 && !i.stop && !cancelled();offset+=160)
                     if(i.device.write(i.pcm+offset,160)!=160) {failure=Code::AudioUnavailable;break;}
                 clear(i.pcm,PcmBytes);
-                if(failure!=Code::Ok || i.stop || cancelled()) break;
-                ++total;frames();
+                if(failure!=Code::Ok) break;
+                // A frame whose last half reached the driver counts even if Pause arrived during that write.
+                if(total<i.resumeFrame || offset==320) {++total;frames();}
+                if(i.stop || cancelled()) break;
             }
             waiting=nowMs();clear(&packet,sizeof packet);packet.generation=i.generation;
             if(failure!=Code::Ok) break;
