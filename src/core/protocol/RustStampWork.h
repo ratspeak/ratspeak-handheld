@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <new>
-#include "RustEntropy.h"
+#include "protocol/RustEntropy.h"
 #include "ratspeak_protocol.h"
 #include "runtime/ResourceBudget.h"
 #ifdef ARDUINO
