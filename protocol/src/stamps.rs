@@ -1,6 +1,7 @@
 //! One explicitly owned, fallibly allocated proof-of-work job per firmware owner.
 use super::*;
 use lxmf_lite_core::stamp::{Progress, StampKind, StampSearch};
+use rns_lite_core::stamps::{NetworkStampSearch, Progress as NetworkProgress};
 
 pub struct RsHandheldStamp {
     search: StampSearch,
@@ -20,6 +21,138 @@ pub struct RsHandheldStampProgress {
     pub value_fp: u16,
     /// 0 preparing, 1 searching, 2 complete, 3 exhausted, 4 cancelled.
     pub state: u8,
+}
+
+pub struct RsHandheldNetworkStamp {
+    search: NetworkSearch,
+}
+
+enum NetworkSearch {
+    Destination {
+        search: NetworkStampSearch,
+        nonce: [u8; 14],
+    },
+    Link(rns_link::LinkRequestKeySearch),
+}
+
+/// Start a detached destination stamp (kind 0, 90 bytes of public material)
+/// or a Link key search (kind 1, 16-byte destination in the material buffer).
+/// The seed is an initial nonce for kind 0 and an Ed25519 private seed for kind 1.
+/// # Safety
+/// `material` and `seed` are readable for the declared sizes; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_network_stamp_create(
+    kind: u8,
+    material: *const [u8; 90],
+    cost_fp: u16,
+    seed: *const [u8; 32],
+    out: *mut *mut RsHandheldNetworkStamp,
+) -> RsHandheldStatus {
+    guard(|| {
+        if material.is_null() || seed.is_null() || out.is_null() || kind > 1 {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let material = unsafe { &*material };
+        let seed = unsafe { &*seed };
+        let search = if kind == 0 {
+            let Ok(search) = NetworkStampSearch::new(material, cost_fp, u64::MAX) else {
+                return RsHandheldStatus::ErrUnsupported;
+            };
+            NetworkSearch::Destination {
+                search,
+                nonce: seed[..14].try_into().unwrap(),
+            }
+        } else {
+            let destination = material[..16].try_into().unwrap();
+            let Ok(search) = rns_link::LinkRequestKeySearch::new(destination, seed, cost_fp) else {
+                return RsHandheldStatus::ErrUnsupported;
+            };
+            NetworkSearch::Link(search)
+        };
+        let raw =
+            unsafe { alloc::alloc::alloc(core::alloc::Layout::new::<RsHandheldNetworkStamp>()) }
+                .cast::<RsHandheldNetworkStamp>();
+        if raw.is_null() {
+            return RsHandheldStatus::ErrCapacity;
+        }
+        unsafe {
+            raw.write(RsHandheldNetworkStamp { search });
+            *out = raw;
+        }
+        RsHandheldStatus::Ok
+    })
+}
+
+/// Step a network search. For a completed Link job, `stamp` holds the ephemeral
+/// X25519 private key. Keep it confidential and wipe it after use.
+/// # Safety
+/// Exclusive live `job`, valid `out`, and a CSPRNG callback that fills its buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_network_stamp_step(
+    job: *mut RsHandheldNetworkStamp,
+    attempts: u32,
+    fill: Option<unsafe extern "C" fn(*mut u8, usize)>,
+    out: *mut RsHandheldStampProgress,
+) -> RsHandheldStatus {
+    guard(|| {
+        if job.is_null() || out.is_null() || attempts > 1024 {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let mut result = RsHandheldStampProgress {
+            attempts: 0,
+            stamp: [0; 32],
+            completed_rounds: 0,
+            total_rounds: 0,
+            value_fp: 0,
+            state: 1,
+        };
+        let mut complete = |value_fp: u32, stamp: &[u8]| {
+            result.state = 2;
+            result.value_fp = u16::try_from(value_fp).unwrap_or(u16::MAX);
+            result.stamp[..stamp.len()].copy_from_slice(stamp);
+        };
+        match &mut unsafe { &mut *job }.search {
+            NetworkSearch::Destination { search, nonce } => {
+                let progress = search.step(attempts, |candidate| {
+                    *candidate = *nonce;
+                    let next = u64::from_le_bytes(nonce[..8].try_into().unwrap()).wrapping_add(1);
+                    nonce[..8].copy_from_slice(&next.to_le_bytes());
+                });
+                if let NetworkProgress::Complete { value_fp, stamp } = progress {
+                    complete(value_fp, &stamp);
+                }
+                result.attempts = search.attempts();
+            }
+            NetworkSearch::Link(search) => {
+                let Some(fill) = fill else {
+                    return RsHandheldStatus::ErrInvalidArg;
+                };
+                let progress = search.step(attempts, |candidate| unsafe {
+                    fill(candidate.as_mut_ptr(), candidate.len());
+                });
+                if let NetworkProgress::Complete { value_fp, .. } = progress {
+                    complete(
+                        value_fp,
+                        search.x25519_private_key().expect("completed search"),
+                    );
+                }
+                result.attempts = search.attempts();
+            }
+        }
+        unsafe { *out = result };
+        RsHandheldStatus::Ok
+    })
+}
+
+/// # Safety
+/// A non-null job was allocated by `rs_handheld_network_stamp_create` and is exclusively owned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_network_stamp_destroy(job: *mut RsHandheldNetworkStamp) {
+    if !job.is_null() {
+        unsafe {
+            drop(Box::from_raw(job));
+        }
+    }
 }
 
 /// Start a bounded job (kind 0 recipient, 1 propagation) for `cost_fp`, a cost in 8.8 fixed

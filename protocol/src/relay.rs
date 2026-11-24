@@ -85,6 +85,40 @@ pub unsafe extern "C" fn rs_handheld_lxmf_append_stamp(
     })
 }
 
+/// Append a recipient ticket stamp to the freshly signed message.
+/// # Safety
+/// Inputs have the declared sizes, `buffer` has `capacity` bytes, and all regions are disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_lxmf_append_ticket_stamp(
+    buffer: *mut u8,
+    length: usize,
+    capacity: usize,
+    message_id: *const [u8; 32],
+    ticket: *const [u8; 16],
+    out_length: *mut usize,
+) -> RsHandheldStatus {
+    guard(|| {
+        if buffer.is_null()
+            || message_id.is_null()
+            || ticket.is_null()
+            || out_length.is_null()
+            || capacity > rns_resource::DATA_MAX
+        {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let stamp =
+            lxmf_lite_core::stamp::ticket_stamp(unsafe { &*ticket }, unsafe { &*message_id });
+        let bytes = unsafe { core::slice::from_raw_parts_mut(buffer, capacity) };
+        match relay::append_recipient_stamp(bytes, length, &stamp) {
+            Ok(n) => {
+                unsafe { *out_length = n };
+                RsHandheldStatus::Ok
+            }
+            Err(error) => failure(error),
+        }
+    })
+}
+
 /// Encrypt in place using the existing accepted peer ratchet, or its base key.
 /// Persist the returned exact entry before upload; never persist caller entropy.
 /// # Safety

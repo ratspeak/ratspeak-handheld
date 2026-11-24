@@ -30,6 +30,7 @@ void peerText(const uint8_t* peer, char (&out)[33]) {
 const char* statusText(uint8_t status) {
     switch (static_cast<LXMFStatus>(status)) {
         case LXMFStatus::QUEUED: return "QUEUED";
+        case LXMFStatus::STAMPING: return "STAMPING";
         case LXMFStatus::SENDING: return "SENDING";
         case LXMFStatus::SENT: return "SENT";
         case LXMFStatus::DELIVERED: return "DELIVERED";

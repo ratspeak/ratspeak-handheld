@@ -975,6 +975,7 @@ void LvMessageView::appendMessage(size_t index, const Span& span, const char* te
     if (!span.incoming() && !_rrcMode) {
         switch (status) {
             case LXMFStatus::QUEUED:
+            case LXMFStatus::STAMPING:
             case LXMFStatus::SENDING:
             case LXMFStatus::PROP_QUEUED:
             case LXMFStatus::PROP_SENDING:
@@ -1148,7 +1149,7 @@ void LvMessageView::updateMessageStatus(size_t index, const Span& span) {
     // Update text color to match status
     if (textLbl) {
         uint32_t textColor = Theme::TEXT_PRIMARY;
-        if (!_rrcMode && (status == LXMFStatus::QUEUED || status == LXMFStatus::SENDING)) {
+        if (!_rrcMode && (status == LXMFStatus::QUEUED || status == LXMFStatus::STAMPING || status == LXMFStatus::SENDING)) {
             textColor = Theme::TEXT_SECONDARY;
         } else if (!_rrcMode && status == LXMFStatus::FAILED) {
             textColor = Theme::ERROR_CLR;
@@ -1194,6 +1195,7 @@ void LvMessageView::applyStatusGlyph(lv_obj_t* lbl, const Span& span) {
             color = Theme::WARNING_CLR;
             break;
         case LXMFStatus::QUEUED:
+        case LXMFStatus::STAMPING:
         case LXMFStatus::PROP_QUEUED:
             color = Theme::WARNING_CLR;
             break;

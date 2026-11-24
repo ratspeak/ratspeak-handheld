@@ -393,7 +393,7 @@ bool HistoryWindow::statusResult(const storage::Result& result, const uint8_t* b
         result.key.incoming || result.key.counter != span(c.buildIndex)->counter ||
         result.revision != c.sampledStatusRevision || result.revision != c.observedStatusRevision) return false;
     StatusProjection projection; memcpy(&projection, bytes, sizeof(projection));
-    if (projection.counter != result.key.counter || projection.desired > handheld::messaging::LastStatus ||
+    if (projection.counter != result.key.counter || !handheld::messaging::validDisplayStatus(projection.desired) ||
         projection.durable > handheld::messaging::LastStatus || projection.error > storage::Error::Internal ||
         (projection.flags & ~(StatusProjection::Available | StatusProjection::Pending | StatusProjection::TxSuppressed))) return false;
     if (!(projection.flags & StatusProjection::Available)) {
@@ -545,7 +545,7 @@ void HistoryWindow::unavailableRecord(storage::Error error) {
 }
 bool HistoryWindow::status(storage::HistoryEntry key, uint8_t desired, uint8_t durable,
                            bool pending, storage::Error error, bool suppressed) {
-    if (desired > handheld::messaging::LastStatus || durable > handheld::messaging::LastStatus) return false;
+    if (!handheld::messaging::validDisplayStatus(desired) || durable > handheld::messaging::LastStatus) return false;
     bool changed = false;
     for (size_t i = 0; i < spanCount(); ++i) {
         auto& row = _frames[control().active].spans[i];
@@ -564,6 +564,7 @@ bool HistoryWindow::statusUnavailable(storage::HistoryEntry key, storage::Error 
         auto& row = _frames[control().active].spans[i];
         if (row.incoming() || row.counter != key.counter) continue;
         const auto oldStatus = row.status, oldDurable = row.durableStatus, oldFlags = row.flags;
+        if (row.status == uint8_t(LXMFStatus::STAMPING)) row.status = row.durableStatus;
         // Before the new publication is acknowledged, the previous bank still
         // holds its exact status observations. Preserve those if a fresh query
         // fails instead of regressing a known pending/delivered observation.

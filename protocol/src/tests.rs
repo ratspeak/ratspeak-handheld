@@ -459,6 +459,87 @@ fn announce(ctx: *mut RsHandheldRns, ratchet: *const [u8; 32], app: &[u8]) -> (V
 }
 
 #[test]
+fn announce_waits_for_a_verified_destination_stamp_and_reuses_it() {
+    use rns_lite_core::stamps::{NetworkStampSearch, Progress};
+
+    let ctx = loaded_ctx();
+    let _node = open_transport_into(ctx, 0);
+    let mut material = [0; 90];
+    let mut target = 0;
+    assert_eq!(
+        unsafe { rs_handheld_rns_enable_stamps(ctx) },
+        RsHandheldStatus::Ok
+    );
+    assert_eq!(
+        unsafe { rs_handheld_rns_destination_stamp_status(ctx, 0, &mut material, &mut target) },
+        RsHandheldStatus::Pending
+    );
+    assert_eq!(target, 25 * 256);
+
+    // Keep this lifecycle test deterministic and cheap. Existing peer fixtures
+    // verify signed default-cost stamps on the receive side.
+    let node = unsafe { (*ctx).node.as_mut().unwrap().as_mut() };
+    let mut policy = node.stamp_policy();
+    policy.destination_value_fp = 8 * 256;
+    policy.destination_cost_fp = 8 * 256;
+    node.set_stamp_policy(policy);
+    assert_eq!(
+        unsafe { rs_handheld_rns_destination_stamp_status(ctx, 0, &mut material, &mut target) },
+        RsHandheldStatus::Pending
+    );
+    assert_eq!(target, 8 * 256);
+    assert_eq!(
+        unsafe { rs_handheld_rns_install_destination_stamp(ctx, 0, &[0; 14]) },
+        RsHandheldStatus::ErrCrypto
+    );
+    let mut search = NetworkStampSearch::new(&material, target, 4096).unwrap();
+    let mut nonce = 0u32;
+    let Progress::Complete { stamp, .. } = search.step(4096, |candidate| {
+        candidate[..4].copy_from_slice(&nonce.to_le_bytes());
+        nonce += 1;
+    }) else {
+        panic!("fixture must produce a stamp")
+    };
+    assert_eq!(
+        unsafe { rs_handheld_rns_install_destination_stamp(ctx, 0, &stamp) },
+        RsHandheldStatus::Ok
+    );
+    let app = [0x92, 0xc0, 0xc0];
+    for order in [UNIX_SECS, UNIX_SECS + 1] {
+        let (payload, dest) = announce_at(ctx, &RNG_SEED, order, core::ptr::null(), &app);
+        let mut event: RsHandheldAnnounceEvent = unsafe { core::mem::zeroed() };
+        assert_eq!(
+            announce::fill_announce_event(&payload, &dest, false, None, Some(target), &mut event),
+            RsHandheldStatus::Ok
+        );
+        assert_eq!(&event.app_data[..event.app_data_len as usize], &app);
+        let view = rns_lite_core::identity::AnnounceView::parse(
+            &payload,
+            false,
+            RS_HANDHELD_ANNOUNCE_MAX_APP_DATA,
+        )
+        .unwrap();
+        let checked = view.check_stamp(&dest, target);
+        assert!(checked.validated);
+        assert_eq!(checked.stamp, Some(stamp));
+        assert_eq!(checked.lr_cost_fp, Some(832));
+    }
+    assert_eq!(
+        unsafe { rs_handheld_rns_load_identity(ctx, &[0x88; 64]) },
+        RsHandheldStatus::Ok
+    );
+    assert_eq!(
+        unsafe { rs_handheld_rns_destination_stamp_status(ctx, 0, &mut material, &mut target) },
+        RsHandheldStatus::Pending
+    );
+    assert_eq!(
+        unsafe { rs_handheld_rns_install_destination_stamp(ctx, 0, &stamp) },
+        RsHandheldStatus::ErrCrypto
+    );
+    unsafe { rs_handheld_rns_shutdown(ctx) };
+}
+
+#[test]
 fn announce_create_byte_parity_with_python() {
     let ctx = loaded_ctx();
     let rat: [u8; 8] = unhex(RAT_APP_DATA);
@@ -752,11 +833,11 @@ fn transport_size_align_report_active_profile_only() {
 #[test]
 fn ffi_context_and_micro_node_stay_inside_cardputer_heap_budget() {
     let context = core::mem::size_of::<RsHandheldRns>();
-    let small_node = core::mem::size_of::<rns_lite_core::SmallNode>();
-    let micro_node = core::mem::size_of::<rns_lite_core::MicroNode>();
+    let small_node = core::mem::size_of::<HandheldSmallNode>();
+    let micro_node = core::mem::size_of::<HandheldMicroNode>();
     println!("ffi context={context} B, small node={small_node} B, micro node={micro_node} B");
     assert!(context <= 10 * 1024);
-    assert!(context + micro_node <= 42 * 1024);
+    assert!(context + micro_node <= 43 * 1024);
 }
 
 #[test]
@@ -831,14 +912,14 @@ fn init_node_in_equals_by_value_construction() {
     assert!(*placed == Tiny::new(cfg, TRANSPORT_ID).unwrap());
 
     let small_cfg = LiteConfig::ESP32_LORA_TRANSPORT_SMALL;
-    let mut small_slot = Box::<rns_lite_core::SmallNode>::new_uninit();
+    let mut small_slot = Box::<HandheldSmallNode>::new_uninit();
     let placed = init_node_in(&mut small_slot, small_cfg, TRANSPORT_ID).unwrap();
-    assert!(*placed == rns_lite_core::SmallNode::new(small_cfg, TRANSPORT_ID).unwrap());
+    assert!(*placed == HandheldSmallNode::new(small_cfg, TRANSPORT_ID).unwrap());
 
     let micro_cfg = LiteConfig::ESP32_LORA_TRANSPORT_MICRO;
-    let mut micro_slot = Box::<rns_lite_core::MicroNode>::new_uninit();
+    let mut micro_slot = Box::<HandheldMicroNode>::new_uninit();
     let placed = init_node_in(&mut micro_slot, micro_cfg, TRANSPORT_ID).unwrap();
-    assert!(*placed == rns_lite_core::MicroNode::new(micro_cfg, TRANSPORT_ID).unwrap());
+    assert!(*placed == HandheldMicroNode::new(micro_cfg, TRANSPORT_ID).unwrap());
 
     // Validation runs BEFORE any write: caps beyond the const capacities are rejected.
     let mut bad_slot = MaybeUninit::<Tiny>::uninit();
@@ -898,6 +979,7 @@ fn placement_writer_covers_every_lite_field() {
         entries: _,
         generations: _,
         last_generation: _,
+        link_costs: _,
     } = paths;
     let AnnounceCache { entries: _ } = announce_cache;
     let AnnounceSchedule { entries: _ } = announce_schedule;
@@ -2022,16 +2104,39 @@ fn path_request_outcomes_map_to_firmware_statuses() {
     let node = unsafe { (*ctx).node.unwrap().as_mut() };
     let mut policy = node.stamp_policy();
     policy.stamp_prs = true;
+    policy.pr_value_fp = 1 << 8;
     node.set_stamp_policy(policy);
     let held = unsafe { rs_handheld_rns_request_path(ctx, &dest, &[2; 16], 1, 2000) };
-    // The micro profile keeps no stamp queue, so the request is refused for capacity.
-    let expected = if ACTIVE_PROFILE == RS_HANDHELD_PROFILE_MICRO {
-        RsHandheldStatus::ErrCapacity
-    } else {
-        RsHandheldStatus::Pending
-    };
-    assert_eq!(held, expected);
-    assert_eq!(node.outbound_len(), 0);
+    assert_eq!(held, RsHandheldStatus::Pending);
+    assert_eq!(unsafe { (*ctx).node.unwrap().as_ref() }.outbound_len(), 0);
+    assert_eq!(
+        unsafe { rs_handheld_rns_step_path_stamp(ctx, 2001, &[0x20; 14]) },
+        RsHandheldStatus::Ok
+    );
+    assert_eq!(
+        unsafe {
+            take_test_outbound(
+                ctx,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut len,
+                &mut iface,
+                &mut reason,
+            )
+        },
+        RsHandheldStatus::Ok
+    );
+    let view = PacketView::parse(&out[..len]).unwrap();
+    assert_eq!(iface, 1);
+    assert_eq!(&view.payload[..16], &dest);
+    let extension = &view.payload[view.payload.len() - 16..];
+    assert_eq!(&extension[..2], &[0xc1, 0]);
+    assert!(rns_lite_core::transport::path_request_stamp_valid(
+        &dest,
+        &[2; 16],
+        &extension[2..],
+        1 << 8
+    ));
     unsafe { rs_handheld_rns_shutdown(ctx) };
 }
 
@@ -4755,7 +4860,7 @@ fn persistent_lxmf_field_scratch_is_bounded_and_reentrant_parse_is_refused() {
     println!(
         "protocol context={} micro aggregate={}",
         core::mem::size_of::<RsHandheldRns>(),
-        core::mem::size_of::<RsHandheldRns>() + core::mem::size_of::<rns_lite_core::MicroNode>()
+        core::mem::size_of::<RsHandheldRns>() + core::mem::size_of::<HandheldMicroNode>()
     );
     let mut context = core::ptr::null_mut();
     unsafe {

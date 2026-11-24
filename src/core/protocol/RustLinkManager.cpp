@@ -147,6 +147,7 @@ void RustLinkManager::endAll() {
     _rrcSink = nullptr;
     _voiceTx = {};
     _voiceSink = nullptr;
+    cancelLinkStamp();
     for (auto& l : _links) closeLink(l);
 }
 
@@ -215,6 +216,63 @@ bool RustLinkManager::ensureLink(const uint8_t dest[16], const uint8_t pubkey[64
     return ensureOwnedLink(dest, pubkey, route, Owner::Delivery);
 }
 
+void RustLinkManager::PendingStamp::reset() {
+    work.reset();
+    secureZero(edSeed, sizeof edSeed);
+    cost = 0;
+}
+
+void RustLinkManager::cancelLinkStamp() {
+    for (auto& stamp : _linkStamps) stamp.reset();
+}
+
+bool RustLinkManager::prepareLinkKeys(const uint8_t dest[16], const rs_handheld_route_t& route,
+                                      Owner owner, uint8_t x25519[32], uint8_t ed25519[32]) {
+    auto& stamp = _linkStamps[uint8_t(owner)];
+    const auto now = _d.clock ? _d.clock->nowMs() : uint64_t(millis());
+    uint16_t cost = 0;
+    if (rs_handheld_rns_link_cost(_d.ctx, dest, now, &cost) != RS_HANDHELD_OK) return false;
+    if (!cost) {
+        if (stamp.cost && !memcmp(stamp.destination, dest, 16)) stamp.reset();
+        RustEntropy::fill(x25519, 32);
+        RustEntropy::fill(ed25519, 32);
+        return true;
+    }
+    const uint32_t generation = _d.pump ? _d.pump->interfaceGeneration(route.interface_id) : 0;
+    if (stamp.cost) {
+        if (memcmp(stamp.destination, dest, 16)) return false;
+        if (stamp.cost != cost || stamp.interfaceGeneration != generation ||
+            stamp.route.interface_id != route.interface_id || stamp.route.header_type != route.header_type ||
+            memcmp(stamp.route.next_hop, route.next_hop, 16)) stamp.reset();
+    }
+    if (!stamp.cost) {
+        RustEntropy::fill(stamp.edSeed, sizeof stamp.edSeed);
+        if (!stamp.work.startLink(dest, stamp.edSeed, cost, now)) {
+            stamp.reset(); return false;
+        }
+        memcpy(stamp.destination, dest, 16);
+        stamp.cost = cost;
+        stamp.route = route;
+        stamp.interfaceGeneration = generation;
+        stamp.started = stamp.touched = now;
+        return false;
+    }
+    stamp.touched = now;
+    stamp.work.poll(now);
+    if (stamp.work.state() == RustStampWork::State::Complete) {
+        memcpy(x25519, stamp.work.progress().stamp, 32);
+        memcpy(ed25519, stamp.edSeed, 32);
+        stamp.reset();
+        return true;
+    }
+    if (!stamp.work.busy() || now - stamp.started >= 60000) {
+        Serial.println("[STAMP] Link request stamp failed");
+        stamp.reset();
+        if (owner == Owner::Delivery && _d.lxmf) _d.lxmf->onLinkSetupFailure(dest, route);
+    }
+    return false;
+}
+
 bool RustLinkManager::ensureOwnedLink(const uint8_t dest[16], const uint8_t pubkey[64],
                                      const rs_handheld_route_t& route, Owner owner) {
     if (route.kind != RS_HANDHELD_ROUTE_DIRECT) return false;
@@ -239,12 +297,14 @@ bool RustLinkManager::ensureOwnedLink(const uint8_t dest[16], const uint8_t pubk
         closeLink(*l);  // peer went quiet past 2*keepalive; tear down and re-establish
         l = nullptr;
     }
-    if (!l) l = allocLink(owner != Owner::Voice);
-    if (!l) return false;  // no free slot
-
     uint8_t x25519[32], ed25519[32];
-    RustEntropy::fill(x25519, sizeof(x25519));
-    RustEntropy::fill(ed25519, sizeof(ed25519));
+    if (!prepareLinkKeys(dest, route, owner, x25519, ed25519)) return false;
+    if (!l) l = allocLink(owner != Owner::Voice);
+    if (!l) {
+        secureZero(x25519, sizeof x25519);
+        secureZero(ed25519, sizeof ed25519);
+        return false;
+    }
     uint8_t req[RS_HANDHELD_LINK_REQUEST_LEN];
     size_t reqLen = 0;
     if (rs_handheld_rns_link_request_build(x25519, ed25519, 1, 500, req, sizeof(req), &reqLen) !=
@@ -827,6 +887,13 @@ size_t RustLinkManager::activeCount() const {
 }
 
 void RustLinkManager::loop() {
+    const auto stampNow = _d.clock ? _d.clock->nowMs() : uint64_t(millis());
+    for (auto& stamp : _linkStamps) {
+        if (!stamp.cost) continue;
+        if (stampNow - stamp.touched >= 10000 || (_d.pump && stamp.interfaceGeneration !=
+            _d.pump->interfaceGeneration(stamp.route.interface_id))) stamp.reset();
+        else stamp.work.poll(stampNow);
+    }
     if (_request.sink && !requestLive()) failRequest(RequestError::Timeout);
     if (_rrcTx.sequence && !rrcTxLive()) rrcReceipt({_rrcTx.sequence, RrcReceiptSlot}, handheld::TxReceiptEvent::Dropped);
     if (_voiceTx.sequence && !voiceTxLive()) voiceReceipt({_voiceTx.sequence, VoiceReceiptSlot}, handheld::TxReceiptEvent::Dropped);

@@ -38,7 +38,7 @@ pub unsafe extern "C" fn rs_handheld_memo_inspect(
         return RsHandheldStatus::ErrUnsupported;
     }
     let native = lxst_codec2::Mode::Rate700C;
-    if byte_length == 0 || byte_length % native.bytes() != 0 {
+    if byte_length == 0 || !byte_length.is_multiple_of(native.bytes()) {
         return RsHandheldStatus::ErrInvalidArg;
     }
     if byte_length > RS_HANDHELD_MEMO_PLAY_BYTES {
@@ -190,11 +190,13 @@ pub struct RsHandheldAudioView {
 pub struct RsHandheldMediaView {
     pub message: RsHandheldLxmfView,
     pub audio: RsHandheldAudioView,
+    pub ticket_expires: f64,
+    pub ticket: [u8; 16],
 }
 const _: () = {
     assert!(core::mem::size_of::<RsHandheldMemoInfo>() == 24);
     assert!(core::mem::size_of::<RsHandheldAudioView>() == 16);
-    assert!(core::mem::size_of::<RsHandheldMediaView>() == 96);
+    assert!(core::mem::size_of::<RsHandheldMediaView>() == 120);
     assert!(core::mem::offset_of!(RsHandheldMediaView, audio) == 80);
 };
 fn media_view(
@@ -224,6 +226,7 @@ fn media_view(
             ..Default::default()
         },
     };
+    let ticket = lxmf_codec::ticket_field(view.fields, 0.0);
     Ok(RsHandheldMediaView {
         message: RsHandheldLxmfView {
             message_id: view.message_id,
@@ -236,6 +239,8 @@ fn media_view(
             is_reaction: lxmf::lxmf_is_reaction(view.fields) as i32,
         },
         audio,
+        ticket_expires: ticket.map_or(0.0, |field| field.expires),
+        ticket: ticket.map_or([0; 16], |field| field.ticket),
     })
 }
 

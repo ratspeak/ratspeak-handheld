@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "ratspeak_protocol.h"
+#include "RustStampWork.h"
 #include "transport/TxLease.h"
 
 class RustClock;
@@ -91,6 +92,7 @@ public:
 
     void begin(const Deps& deps);
     void loop();
+    void cancelLinkStamp();
 
     // INITIATOR: ensure an ACTIVE link on Rust's selected route. The chosen
     // interface is bound for the complete lifetime of the link.
@@ -190,6 +192,8 @@ private:
 
     Link* findByDest(const uint8_t dest[16], Owner owner = Owner::Delivery);
     bool ensureOwnedLink(const uint8_t[16], const uint8_t[64], const rs_handheld_route_t&, Owner);
+    bool prepareLinkKeys(const uint8_t[16], const rs_handheld_route_t&, Owner,
+                         uint8_t x25519[32], uint8_t ed25519[32]);
     Handle handle(const Link& l) const { return {_generations[&l - _links], uint8_t(&l - _links)}; }
     Link* rrcLink(Handle);
     const Link* rrcLink(Handle) const;
@@ -249,6 +253,15 @@ private:
     uint32_t _requestSequence = 0;
 
     Deps _d;
+    struct PendingStamp {
+        RustStampWork work;
+        rs_handheld_route_t route{};
+        uint8_t destination[16]{}, edSeed[32]{};
+        uint64_t started = 0, touched = 0;
+        uint32_t interfaceGeneration = 0;
+        uint16_t cost = 0;
+        void reset();
+    } _linkStamps[3];
     Link _links[MAX_LINKS];
     uint32_t _generations[MAX_LINKS] = {}; // retained across close/reset; exhausted slots retire
 };

@@ -70,6 +70,10 @@ bool RustLxmfEngine::begin(const Deps& deps) {
     if (!drained() || _identityGeneration == UINT32_MAX || !deps.ctx || !deps.clock ||
         !deps.store || !deps.pump || !deps.ourDestHash) return false;
     _d = deps;
+    _tickets.begin(deps.flash, deps.identityHex);
+    resetDirectStamp();
+    for (auto& result : _directResults) result = {};
+    _nextStampResult = 0;
     ++_identityGeneration;
     _accepting = true; _recovering = true; _recoverAgain = false; _recoveryCursor = {};
     RustIncomingDelivery::Deps incoming;
@@ -132,6 +136,7 @@ void RustLxmfEngine::retire(Ticket ticket) {
     if (!value || value->storageSequence || value->queuedReceipts) return;
     releaseBody(ticket);
     if (_relay.ticket == ticket) resetRelay();
+    if (_directTicket == ticket) resetDirectStamp();
     const uint32_t generation = value->generation;
     *value = {}; value->generation = generation;
     ++_statusRevision;
@@ -248,6 +253,8 @@ bool RustLxmfEngine::status(const handheld::storage::RecordKey& record, StatusVi
         result.pending = value.desired != value.durable ||
             (value.storageSequence && value.storageOperation == Operation::UpdateStatus);
         result.txSuppressed = value.flags & Suppressed;
+        result.stamping = !result.txSuppressed && (value.phase == Phase::Stamp ||
+            (_relay.ticket == Ticket{value.generation, uint8_t(&value - _rows)} && _relay.work.busy()));
         return true;
     }
     return false;
@@ -262,18 +269,19 @@ void RustLxmfEngine::setStatus(Ticket ticket, LXMFStatus status) {
     auto* value = row(ticket);
     if (!value || (value->flags & Deleted) || value->desired == LXMFStatus::DELIVERED || value->desired == status) return;
     value->desired = status; value->statusRetry = 0; value->flags |= Notify; ++_statusRevision;
-    if (_relay.ticket == ticket && _relay.direct &&
+    if (!(value->flags & RelayRequired) &&
         (handheld::messaging::failedStatus(uint8_t(status)) || status == LXMFStatus::UNCONFIRMED)) {
         if (value->proofCount && !(value->flags & ProofGrace)) {
             value->flags |= ProofGrace; value->receiptSince = _d.clock->nowMs();
             value->phase = Phase::Grace;
         }
-        resetRelay();
+        if (_directTicket == ticket) resetDirectStamp();
     }
     if (status == LXMFStatus::DELIVERED) {
         value->receiptMask = 0; value->phase = Phase::Settled; releaseBody(ticket);
         if (_d.resources) _d.resources->cancelSend(ticket);
         if (_relay.ticket == ticket) resetRelay();
+        if (_directTicket == ticket) resetDirectStamp();
     }
 }
 bool RustLxmfEngine::cancel(Ticket ticket) {
@@ -287,6 +295,7 @@ bool RustLxmfEngine::cancel(Ticket ticket) {
         value->phase = Phase::Settled;
     if (_d.resources) _d.resources->cancelSend(ticket);
     if (_relay.ticket == ticket) resetRelay();
+    if (_directTicket == ticket) resetDirectStamp();
     ++_statusRevision;
     return true;
 }
@@ -716,11 +725,14 @@ void RustLxmfEngine::attempt(Ticket ticket) {
     }
     uint16_t recipientCost = 0;
     const bool knownCost = _d.keymap && _d.keymap->recallCost(value->peer, RustClock::synchronizedEpochSecs(), now, recipientCost);
-    if (_relay.ticket == ticket && _relay.direct && !knownCost) {
-        releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_UNKNOWN); return;
-    }
-    if (knownCost && recipientCost > RustStampWork::MaxCostFp) {
+    const auto stampTicket = recipientCost ? _tickets.recall(value->peer, now, RustClock::synchronizedEpochSecs()) : nullptr;
+    if (knownCost && recipientCost > RustStampWork::MaxCostFp && !stampTicket) {
         releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_COST_HIGH); return;
+    }
+    if (value->stampRequestCost && !stampTicket && (!knownCost || recipientCost > value->stampRequestCost)) {
+        releaseBody(ticket); value->phase = Phase::Settled;
+        setStatus(ticket, knownCost ? LXMFStatus::STAMP_FAILED : LXMFStatus::STAMP_UNKNOWN);
+        return;
     }
     if (knownCost && recipientCost) {
         value->flags |= PreferLink | ViaLink;
@@ -753,13 +765,15 @@ void RustLxmfEngine::attempt(Ticket ticket) {
     if (!_d.links || !_d.resources || route.kind != RS_HANDHELD_ROUTE_DIRECT) {
         releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::FAILED); return;
     }
-    value->route = route;
-    if (!_d.links->ensureLink(value->peer, value->publicKey, route)) {
+    const auto linkReady = [&] {
+        value->route = route;
+        if (_d.links->ensureLink(value->peer, value->publicKey, route)) return true;
         releaseBody(ticket); value->phase = Phase::Ready;
         if (!value->linkSince && _d.links->linkEstablishing(value->peer)) value->linkSince = now;
         value->nextAttempt = now + TX_RETRY_MS;
-        return;
-    }
+        return false;
+    };
+    if (!recipientCost && !linkReady()) return;
     // Resource assembly and outgoing encoding share one synchronous workspace.
     // Keep the existing outgoing capacity even though assembly needs 16 extra
     // bytes. The FFI's temporary signing scratch is a separate heap allocation.
@@ -770,13 +784,22 @@ void RustLxmfEngine::attempt(Ticket ticket) {
     if (built != RS_HANDHELD_OK || memcmp(destination, value->peer, 16)) {
         releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::FAILED); return;
     }
-    if (recipientCost || (_relay.ticket == ticket && _relay.direct)) {
-        if (!directStamp(ticket, recipientCost)) return;
-        if (rs_handheld_lxmf_append_stamp(packed, length, RS_HANDHELD_RESOURCE_DATA_MAX,
-                _relay.recipientStamp, &length) != RS_HANDHELD_OK) {
+    const auto* token = stampTicket ? stampTicket : !knownCost ? _tickets.recall(value->peer, now, RustClock::synchronizedEpochSecs()) : nullptr;
+    if (recipientCost || token) {
+        rs_handheld_status_t appended;
+        if (token) {
+            appended = rs_handheld_lxmf_append_ticket_stamp(packed, length, RS_HANDHELD_RESOURCE_DATA_MAX,
+                value->messageId, token, &length);
+        } else {
+            const auto* stamp = directStamp(ticket, recipientCost);
+            if (!stamp) return;
+            appended = rs_handheld_lxmf_append_stamp(packed, length, RS_HANDHELD_RESOURCE_DATA_MAX, stamp, &length);
+        }
+        if (appended != RS_HANDHELD_OK) {
             releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_FAILED); return;
         }
     }
+    if (recipientCost && !linkReady()) return;
     if (length <= RS_HANDHELD_LINK_MDU) {
         uint8_t raw[500]; size_t rawLength = 0;
         if (_d.links->buildLinkDataPacket(value->peer, packed, length, raw, sizeof(raw), rawLength)) {
@@ -889,10 +912,7 @@ void RustLxmfEngine::advance(Ticket ticket) {
         if (admission.accepted()) hold(*value, admission, Operation::ReadAudio);
         return;
     }
-    if (value->phase == Phase::Stamp) {
-        if (_relay.ticket == ticket && !_relay.work.busy()) { value->phase = Phase::Ready; value->nextAttempt = 0; }
-        return;
-    }
+    if (value->phase == Phase::Stamp) return;
     if (value->flags & RelayRequired) {
         if ((!_d.propagation || !_d.propagation->settings().enabled) && _relay.ticket != ticket &&
             (value->phase == Phase::Relay || value->phase == Phase::Reading)) {
@@ -918,6 +938,8 @@ void RustLxmfEngine::loop() {
     if (!_d.store || !_d.clock) { _polling = false; return; }
     _d.store->poll();
     _inbox.poll();
+    pollDirectStamp(_d.clock->nowMs());
+    if (!_d.pump || _d.pump->pollRadioBeforeBlockingWork()) _tickets.flush(_d.clock->nowMs());
     const bool enabled = _d.propagation && _d.propagation->settings().enabled;
     if (enabled && !_propagationWasEnabled && _accepting) {
         _recovering = true; _recoveryCursor = {};
@@ -938,7 +960,10 @@ void RustLxmfEngine::loop() {
                 if (_d.resources) _d.resources->cancelSend(ticket);
                 releaseBody(ticket); resetRelay();
             }
-        } else if (relayAllowed()) _relay.work.poll(_d.clock->nowMs());
+        } else if (relayAllowed() && _relay.work.busy()) {
+            _relay.work.poll(_d.clock->nowMs());
+            if (!_relay.work.busy()) ++_statusRevision;
+        }
     }
     for (uint8_t i = 0; i < RowCount; ++i) settleStorage({_rows[i].generation, i});
     // One bounded attempt/read/status admission per selected row. A rotating
@@ -1031,7 +1056,9 @@ void RustLxmfEngine::onDataFrame(const rs_handheld_local_frame_t& f, uint8_t ifa
     view.timestamp = epoch ? double(epoch) : msg.timestamp; view.reaction = msg.is_reaction != 0;
     view.audio = {0, uint16_t(media.audio.length), uint8_t(media.audio.mode), uint8_t(media.audio.state)};
     view.audioBytes = plaintext + media.audio.offset;
-    _incoming.accept(view, seed);
+    const auto received = _incoming.accept(view, seed);
+    if (received.code == RustIncomingDelivery::ReceiveCode::Pending)
+        _tickets.learn(media, true, _d.clock->nowMs(), RustClock::synchronizedEpochSecs());
 }
 
 RustIncomingDelivery::ReceiveResult RustLxmfEngine::onDirectPayload(
@@ -1071,7 +1098,11 @@ RustIncomingDelivery::ReceiveResult RustLxmfEngine::onDirectPayload(
     view.timestamp = epoch ? double(epoch) : parsed.timestamp; view.reaction = parsed.is_reaction != 0;
     view.audio = {0, uint16_t(media.audio.length), uint8_t(media.audio.mode), uint8_t(media.audio.state)};
     view.audioBytes = packed + media.audio.offset;
-    return _incoming.accept(view, seed);
+    const auto received = _incoming.accept(view, seed);
+    if (received.code == Code::Pending)
+        _tickets.learn(media, seed.kind != RustIncomingDelivery::Kind::Propagation,
+                       _d.clock->nowMs(), RustClock::synchronizedEpochSecs());
+    return received;
 }
 
 void RustLxmfEngine::requestUnknownSource(const uint8_t source[16]) {
@@ -1103,11 +1134,12 @@ void RustLxmfEngine::requestUnknownSource(const uint8_t source[16]) {
 void RustLxmfEngine::resetRelay() {
     if (_d.propagation) _d.propagation->release(_relay.nodeOwner);
     _relay.nodeOwner = 0;
+    if (_relay.work.busy()) ++_statusRevision;
     _relay.work.reset(); _relay.ticket = {};
     _relay.born = _relay.requestAt = _relay.sentAt = _relay.linkSince = 0;
     _relay.stage = RelayWork::Stage::Select;
     _relay.recipientCost = _relay.nodeCost = _relay.stampedCost = 0;
-    _relay.direct = _relay.haveRecipientStamp = false;
+    _relay.haveRecipientStamp = false;
     _relay.prepared = _relay.verified = _relay.emitted = _relay.packet = false;
     _relay.waitMs = 0;
     memset(_relay.node, 0, sizeof _relay.node);
@@ -1120,7 +1152,6 @@ void RustLxmfEngine::resetRelay() {
 }
 
 bool RustLxmfEngine::relayAllowed() const {
-    if (_relay.direct) return _accepting;
     if (!_d.propagation || !_d.propagation->settings().enabled) return false;
     const auto& settings = _d.propagation->settings();
     return !_relay.ticket.valid() || _relay.stage == RelayWork::Stage::Select ||
@@ -1133,11 +1164,7 @@ bool RustLxmfEngine::beginRelay(Ticket ticket) {
     if (!value || !(value->flags & PolicyAuto) || value->flags & (RelayRequired | Suppressed) ||
         !_d.propagation || !_d.propagation->settings().enabled) return false;
     releaseBody(ticket);
-    if (_relay.ticket == ticket && _relay.direct) {
-        _relay.direct = false; _relay.stage = RelayWork::Stage::Select;
-        _relay.born = _d.clock->nowMs(); _relay.requestAt = 0;
-        _relay.work.reset(); // Completed recipient nonce is retained with its MID.
-    }
+    if (_directTicket == ticket) resetDirectStamp();
     value->flags |= RelayRequired;
     value->flags &= ~Rediscover;
     value->receiptMask = 0; // Invalidate queued direct attempts before committing fallback.
@@ -1234,17 +1261,24 @@ void RustLxmfEngine::advanceRelay(Ticket ticket) {
     }
     if (_relay.stage == Stage::RecipientStamp || _relay.stage == Stage::NodeStamp) {
         const bool recipient = _relay.stage == Stage::RecipientStamp;
-        if (_relay.work.state() == RustStampWork::State::Idle &&
-            !_relay.work.start(recipient ? value->messageId : _relay.transient, recipient ? 0 : 1,
-                               recipient ? _relay.recipientCost : _relay.nodeCost, now)) {
-            finishRelay(ticket, LXMFStatus::STAMP_FAILED); return;
+        if (_relay.work.state() == RustStampWork::State::Idle) {
+            if (!_relay.work.start(recipient ? value->messageId : _relay.transient, recipient ? 0 : 1,
+                                   recipient ? _relay.recipientCost : _relay.nodeCost, now)) {
+                value->nextAttempt = now + TX_RETRY_MS;
+                return;
+            }
+            if (_relay.work.busy()) ++_statusRevision;
         }
         if (_relay.work.busy()) return;
         if (_relay.work.state() != RustStampWork::State::Complete) { finishRelay(ticket, LXMFStatus::STAMP_FAILED); return; }
-        memcpy(recipient ? _relay.recipientStamp : _relay.nodeStamp, _relay.work.progress().stamp, 32);
+        const auto& progress = _relay.work.progress();
+        if (progress.attempts)
+            Serial.printf("[STAMP] %s ready, attempts=%llu slice=%luus\n", recipient ? "recipient" : "propagation",
+                          (unsigned long long)progress.attempts, (unsigned long)_relay.work.maxSliceUs());
+        memcpy(recipient ? _relay.recipientStamp : _relay.nodeStamp, progress.stamp, 32);
         if (recipient) {
             _relay.haveRecipientStamp = true;
-            _relay.stampedCost = _relay.work.progress().value_fp;
+            _relay.stampedCost = progress.value_fp;
             memcpy(_relay.preparedId, value->messageId, 32);
         }
         _relay.work.reset();
@@ -1327,6 +1361,15 @@ void RustLxmfEngine::prepareRelay(Ticket ticket) {
     if (!node || uploadSize > node->transferBytes) { finishRelay(ticket, LXMFStatus::PROP_TOO_LARGE); return; }
     memcpy(value->messageId, messageId, 32);
     if (_relay.prepared) { _relay.verified = true; _relay.stage = Stage::NodeStamp; return; }
+    for (const auto& result : _directResults) {
+        if (result.value && result.value >= _relay.recipientCost && !memcmp(result.id, messageId, 32)) {
+            memcpy(_relay.recipientStamp, result.stamp, 32);
+            memcpy(_relay.preparedId, result.id, 32);
+            _relay.stampedCost = result.value;
+            _relay.haveRecipientStamp = true;
+            break;
+        }
+    }
     if (_relay.stage == Stage::Read && _relay.recipientCost &&
         !(_relay.haveRecipientStamp && _relay.stampedCost >= _relay.recipientCost &&
           !memcmp(_relay.preparedId, messageId, 32))) {
@@ -1448,31 +1491,54 @@ void RustLxmfEngine::sendRelay(Ticket ticket, size_t entryLength) {
     }
 }
 
-bool RustLxmfEngine::directStamp(Ticket ticket, uint16_t cost) {
+const uint8_t* RustLxmfEngine::directStamp(Ticket ticket, uint16_t cost) {
     auto* value = row(ticket);
-    if (!value) return false;
+    if (!value) return nullptr;
+    for (const auto& result : _directResults) {
+        if (result.value < cost || memcmp(result.id, value->messageId, 32)) continue;
+        if (!value->stampRequestCost) value->stampRequestCost = cost;
+        return result.stamp;
+    }
     const uint64_t now = _d.clock->nowMs();
-    if (_relay.ticket.valid() && _relay.ticket != ticket) {
-        releaseBody(ticket); value->phase = Phase::Ready; value->nextAttempt = now + TX_RETRY_MS; return false;
+    if (!_directTicket.valid() && _directWork.start(value->messageId, 0, cost, now)) {
+        if (!value->stampRequestCost) value->stampRequestCost = cost;
+        _directTicket = ticket;
+        value->phase = Phase::Stamp;
+        ++_statusRevision;
+    } else {
+        value->phase = Phase::Ready;
+        value->nextAttempt = now + TX_RETRY_MS;
     }
-    if (!_relay.ticket.valid()) {
-        _relay.ticket = ticket; _relay.direct = true; _relay.born = now; _relay.recipientCost = cost;
-        memcpy(_relay.preparedId, value->messageId, 32);
-        if (!_relay.work.start(value->messageId, 0, cost, now)) {
-            releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_FAILED); return false;
-        }
+    releaseBody(ticket);
+    return nullptr;
+}
+
+void RustLxmfEngine::pollDirectStamp(uint64_t now) {
+    if (!_directTicket.valid()) return;
+    auto* value = row(_directTicket);
+    if (!value || value->phase != Phase::Stamp) { resetDirectStamp(); return; }
+    _directWork.poll(now);
+    if (_directWork.busy()) return;
+    if (_directWork.state() == RustStampWork::State::Complete) {
+        auto& cached = _directResults[_nextStampResult];
+        _nextStampResult = (_nextStampResult + 1) % 4;
+        const auto& progress = _directWork.progress();
+        memcpy(cached.id, value->messageId, 32);
+        memcpy(cached.stamp, progress.stamp, 32);
+        cached.value = progress.value_fp;
+        value->phase = Phase::Ready;
+        value->nextAttempt = 0;
+        ++_statusRevision;
+        Serial.printf("[STAMP] message ready, attempts=%llu slice=%luus\n",
+                      (unsigned long long)progress.attempts, (unsigned long)_directWork.maxSliceUs());
+    } else {
+        value->phase = Phase::Settled;
+        setStatus(_directTicket, LXMFStatus::STAMP_FAILED);
     }
-    if (!_relay.direct || memcmp(_relay.preparedId, value->messageId, 32) || cost > _relay.recipientCost) {
-        releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_FAILED); return false;
-    }
-    if (_relay.work.busy()) {
-        releaseBody(ticket); value->phase = Phase::Stamp; return false;
-    }
-    if (_relay.work.state() != RustStampWork::State::Complete) {
-        releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::STAMP_FAILED); return false;
-    }
-    memcpy(_relay.recipientStamp, _relay.work.progress().stamp, 32);
-    _relay.stampedCost = _relay.work.progress().value_fp;
-    _relay.haveRecipientStamp = true;
-    return true;
+    resetDirectStamp();
+}
+
+void RustLxmfEngine::resetDirectStamp() {
+    _directWork.reset();
+    _directTicket = {};
 }

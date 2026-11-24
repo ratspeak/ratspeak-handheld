@@ -1,5 +1,6 @@
 
 #include "protocol/RustInterfacePump.h"
+#include "protocol/RustEntropy.h"
 #include "transport/LoRaInterface.h"
 #include "transport/RnsAutoInterface.h"
 #include "transport/TCPClientInterface.h"
@@ -205,7 +206,12 @@ void RustInterfacePump::loop() {
     // Table expiry + due announce-rebroadcast dispatch, then drain anything the
     // node queued (rebroadcasts, path responses).
     if (!syncInterfaceFacts()) return;
-    rs_handheld_rns_tick(_ctx, _clock->nowMs());
+    pollTcpSynthesis();
+    const auto now = _clock->nowMs();
+    rs_handheld_rns_tick(_ctx, now);
+    uint8_t seed[14]; RustEntropy::fill(seed, sizeof seed);
+    const auto stamp = rs_handheld_rns_step_path_stamp(_ctx, now, seed);
+    if (stamp == RS_HANDHELD_ERR_RETRY) Serial.println("[STAMP] path request timed out");
     drainOutbound();
 }
 
@@ -213,6 +219,23 @@ void RustInterfacePump::ingest(const uint8_t* data, size_t len, uint8_t ifaceId)
     if (!_ctx || !_clock || !data || len == 0) return;
     if (!syncInterfaceFacts()) { ++_counters.rxErrors; return; }
     _counters.rxFrames++;
+    if (ifaceId >= TCP_IFACE_BASE && ifaceId < TCP_IFACE_BASE + _tcpCount &&
+        (data[0] & 0x4f) == 0x08) { // HEADER_1, PLAIN DATA
+        rs_handheld_tunnel_peer_t peer{};
+        const auto status = rs_handheld_rns_tcp_synthesis_parse(data, len, &peer);
+        if (status != RS_HANDHELD_ERR_UNSUPPORTED) {
+            auto& synthesis = _tcpSynthesis[ifaceId - TCP_IFACE_BASE];
+            if (status == RS_HANDHELD_OK && synthesis.sent && !synthesis.received) {
+                synthesis.received = true;
+                synthesis.peer = peer;
+                if (peer.transport) _tcp[ifaceId - TCP_IFACE_BASE]->rememberHub(peer.identity);
+                if (peer.has_costs) Serial.printf("[TCP] Peer stamp costs announce=%.2f path=%.2f\n",
+                    double(peer.destination_cost_fp) / 256.0, double(peer.path_cost_fp) / 256.0);
+                ++_counters.rxAccepted;
+            } else ++_counters.rxDropped;
+            return;
+        }
+    }
     int32_t action = RS_HANDHELD_INGEST_DROPPED;
     rs_handheld_status_t st = rs_handheld_rns_packet_ingest_with_mode(
         _ctx, data, len, ifaceId, interfaceMode(ifaceId), _clock->nowMs(), &action, &_event,
@@ -299,6 +322,27 @@ void RustInterfacePump::invalidateInterface(uint8_t id) {
     _pending.targets &= ~(1u << id);
     if (previousTargets && !_pending.targets) ++_counters.txDropped;
     if (_ctx) rs_handheld_rns_outbound_retire_interface(_ctx, id);
+    if (id >= TCP_IFACE_BASE && id < TCP_IFACE_BASE + MAX_TCP) _tcpSynthesis[id - TCP_IFACE_BASE] = {};
+}
+
+void RustInterfacePump::pollTcpSynthesis() {
+    const auto now = _clock->nowMs();
+    for (size_t i = 0; i < _tcpCount; ++i) {
+        auto* tcp = _tcp[i];
+        if (!tcp || !tcp->isConnected()) continue;
+        auto& synthesis = _tcpSynthesis[i];
+        if (synthesis.sent || now < synthesis.retryAt) continue;
+        synthesis.retryAt = now + 1000;
+        char interfaceName[320];
+        const int n = snprintf(interfaceName, sizeof interfaceName, "TCPClientInterface[%s:%u]",
+                               tcp->host(), unsigned(tcp->port()));
+        if (n < 1 || size_t(n) >= sizeof interfaceName) continue;
+        uint8_t seed[16], packet[256]; size_t length = 0;
+        RustEntropy::fill(seed, sizeof seed);
+        if (rs_handheld_rns_tcp_synthesis(_ctx, reinterpret_cast<const uint8_t*>(interfaceName),
+                size_t(n), seed, packet, sizeof packet, &length) == RS_HANDHELD_OK &&
+            tcp->sendRaw(packet, length)) synthesis.sent = true;
+    }
 }
 
 void RustInterfacePump::replaceInterface(uint8_t id) {

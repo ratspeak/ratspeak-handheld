@@ -824,7 +824,7 @@ void DeviceService::pollHistory() {
         outgoing::StatusView overlay;
         if (_backend.lxmfStatus(key, overlay)) {
             handheld::history::HistoryWindow::StatusProjection row;
-            row.counter = key.counter; row.desired = uint8_t(overlay.desired); row.durable = uint8_t(overlay.durable);
+            row.counter = key.counter; row.desired = uint8_t(overlay.displayStatus()); row.durable = uint8_t(overlay.durable);
             row.error = overlay.error;
             row.flags = handheld::history::HistoryWindow::StatusProjection::Available |
                 (overlay.pending ? handheld::history::HistoryWindow::StatusProjection::Pending : 0) |

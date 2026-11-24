@@ -7,6 +7,7 @@
 #include "reticulum/AnnounceManager.h"
 #include "storage/FlashStore.h"
 #include "storage/SDStore.h"
+#include "storage/StorageLease.h"
 #include "storage/MessageStore.h"
 #include "transport/LoRaInterface.h"
 #include <Arduino.h>
@@ -94,6 +95,8 @@ bool ProtocolRuntime::begin(FlashStore* flash, SDStore* sd, IdentityManager* idM
 
     _pump.begin(_ctx, &_clock);
     _pump.setSink(this);
+    if (rs_handheld_rns_enable_stamps(_ctx) != RS_HANDHELD_OK) return false;
+    _stampFlash = flash;
     if (!startEngines(flash, sd, store, announceMgr)) return false;
     // The outgoing owner recovers persisted records through bounded metadata
     // queries; it never materializes a second startup collection of bodies.
@@ -154,6 +157,8 @@ bool ProtocolRuntime::startEngines(FlashStore* flash, SDStore* sd, MessageStore*
     ed.statusCb = &_statusCb;
     ed.ourDestHash = _destHash;
     ed.propagation = &_propagationNodes;
+    ed.flash = flash;
+    ed.identityHex = _identityHashHex.c_str();
     if (!_lxmf.begin(ed)) return false;
     _rrc.begin({_ctx, &_clock, &_pump, &_links, store, _identityHash});
     // Keep qualified telephony internals, but no live-call hardware owner or
@@ -304,6 +309,8 @@ void ProtocolRuntime::stopReceive() {
     handheld::assertDeviceOwner();
     _lxmf.incoming().stopAdmissions();
     _lxmf.stopAdmissions();
+    _destinationWork.reset();
+    _links.cancelLinkStamp();
     _rrc.stop();
     _voice.stop();
     _memos.stop();
@@ -359,6 +366,8 @@ void ProtocolRuntime::end() {
     if (_ctx) {
         _keymap.flush(_clock.nowMs(), true);
         _ratchets.flushPeers(_ctx, millis(), true);
+        _lxmf.flushTickets(_clock.nowMs());
+        persistDestinationStamps(_clock.nowMs());
     }
     // Teardown order (header contract): pump quiesce (no late sink RX/TX into a
     // freed node) -> resource closes + link zeroize -> shutdown(ctx) -> free(buf).
@@ -372,6 +381,9 @@ void ProtocolRuntime::end() {
     _rrc.end();
     _voice.end();
     _voiceEnabled=false;_nextVoiceAnnounce=0;
+    _stampFlash = nullptr;
+    _stampRead = _stampDirty = 0;
+    _stampRetryAt = _stampSaveAt = 0;
     _links.endAll();
     _propagationNodes.reset();
     _nextPropagationPoll = 0;
@@ -405,6 +417,7 @@ void ProtocolRuntime::loop() {
     if (_maintenanceRadio) { pollMaintenance(); return; }
     if (!_ctx || !_nodeOpen) return;
     _pump.loop();
+    if (pollRadioBeforeBlockingWork()) ensureDestinationStamp(0);
     pollPathResponses();
     if ((_announceTiming & NormalPending) && int32_t(uint32_t(millis()) - _normalAnnouncePendingUntil) >= 0 &&
         pollRadioBeforeBlockingWork()) {
@@ -431,9 +444,11 @@ void ProtocolRuntime::loop() {
     if (!pollRadioBeforeBlockingWork()) return;
     _ratchets.flushPeers(_ctx, millis(), false);
     _keymap.loop(_clock.nowMs());
+    persistDestinationStamps(_clock.nowMs());
     if (_enginesUp && _voiceEnabled && !_maintenanceRadio && _clock.nowMs() >= _nextVoiceAnnounce) {
         uint8_t raw[200], seed[5];size_t length=0;RustEntropy::fill(seed,sizeof seed);
-        const bool sent=rs_handheld_voice_announce(_ctx,seed,RustClock::epochSecs(),0,raw,sizeof raw,&length)==RS_HANDHELD_OK && _pump.sendAll(raw,length);
+        const bool sent=ensureDestinationStamp(1) &&
+            rs_handheld_voice_announce(_ctx,seed,RustClock::epochSecs(),0,raw,sizeof raw,&length)==RS_HANDHELD_OK && _pump.sendAll(raw,length);
         _nextVoiceAnnounce=_clock.nowMs()+(sent?10800000:5000);
     }
 
@@ -444,6 +459,8 @@ bool ProtocolRuntime::persistData() {
     if (!_ctx) return true;
     const bool keys = _keymap.flush(_clock.nowMs(), true);
     const bool peers = _ratchets.flushPeers(_ctx, millis(), true);
+    _lxmf.flushTickets(_clock.nowMs());
+    persistDestinationStamps(_clock.nowMs());
     return keys && peers;
 }
 
@@ -653,6 +670,67 @@ ProtocolBackend::AnnounceResult ProtocolRuntime::announce(const uint8_t* appData
     return result;
 }
 
+void ProtocolRuntime::destinationStampPath(uint8_t endpoint, char (&path)[64]) const {
+    snprintf(path, sizeof path, "/transport/stamp_%s_%u.bin", _identityHashHex.c_str(), unsigned(endpoint));
+}
+
+bool ProtocolRuntime::ensureDestinationStamp(uint8_t endpoint) {
+    uint8_t material[90];
+    uint16_t target = 0;
+    const auto status = rs_handheld_rns_destination_stamp_status(_ctx, endpoint, material, &target);
+    if (status != RS_HANDHELD_PENDING) return status == RS_HANDHELD_OK;
+    const uint8_t bit = uint8_t(1u << endpoint);
+    if (!(_stampRead & bit)) {
+        handheld::storage::StorageLease lease;
+        if (!lease.held()) return false;
+        _stampRead |= bit;
+        char path[64]; destinationStampPath(endpoint, path);
+        uint8_t stored[14]; size_t length = 0;
+        if (_stampFlash && _stampFlash->exists(path) &&
+            _stampFlash->readFileFully(path, stored, sizeof stored, length) && length == sizeof stored &&
+            rs_handheld_rns_install_destination_stamp(_ctx, endpoint, stored) == RS_HANDHELD_OK) return true;
+    }
+    const auto now = _clock.nowMs();
+    if (_destinationWork.state() != RustStampWork::State::Idle) {
+        if (_stampEndpoint != endpoint) return false;
+        _destinationWork.poll(now);
+        if (_destinationWork.busy()) return false;
+        const auto& result = _destinationWork.progress();
+        const bool ready = _destinationWork.state() == RustStampWork::State::Complete &&
+            rs_handheld_rns_install_destination_stamp(_ctx, endpoint, result.stamp) == RS_HANDHELD_OK;
+        if (ready) {
+            memcpy(_stampBytes[endpoint], result.stamp, sizeof _stampBytes[endpoint]);
+            _stampDirty |= bit;
+            Serial.printf("[STAMP] destination %u ready, attempts=%llu slice=%luus\n", unsigned(endpoint),
+                          (unsigned long long)result.attempts, (unsigned long)_destinationWork.maxSliceUs());
+        }
+        _destinationWork.reset();
+        return ready;
+    }
+    if (now >= _stampRetryAt) {
+        _stampRetryAt = now + 1000;
+        if (_destinationWork.startDestination(material, target, now)) {
+            _stampEndpoint = endpoint;
+            Serial.printf("[STAMP] preparing destination %u\n", unsigned(endpoint));
+        }
+    }
+    return false;
+}
+
+void ProtocolRuntime::persistDestinationStamps(uint64_t now) {
+    if (!_stampFlash || !_stampDirty || now < _stampSaveAt) return;
+    _stampSaveAt = now + 5000;
+    handheld::storage::StorageLease lease;
+    if (!lease.held()) return;
+    for (uint8_t endpoint = 0; endpoint < 2; ++endpoint) {
+        const uint8_t bit = uint8_t(1u << endpoint);
+        if (!(_stampDirty & bit)) continue;
+        char path[64]; destinationStampPath(endpoint, path);
+        if (_stampFlash->writeAtomic(path, _stampBytes[endpoint], sizeof _stampBytes[endpoint]))
+            _stampDirty &= ~bit;
+    }
+}
+
 ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
         const uint8_t* appData, size_t len, uint8_t context,
         uint8_t* raw, size_t capacity, size_t& rawLen) {
@@ -661,6 +739,7 @@ ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
         Serial.println("[RUST] announce: backend not ready");
         return AnnounceResult::Failed;
     }
+    if (!ensureDestinationStamp(0)) return AnnounceResult::Deferred;
     // Persist the independent 40-bit wire ordering value and any key rotation before building
     // the signed announce. Wall time/uptime only govern rotation; they are never conflated with
     // the on-wire logical counter. Same/backward wall time is coalesced and retried next second.
@@ -853,6 +932,10 @@ void ProtocolRuntime::pollPathResponses() {
                 size_t rawLen = 0;
                 AnnounceResult result;
                 if (response.endpoint == 1) {
+                    if (!ensureDestinationStamp(1)) {
+                        response.readyMs = now + 1000;
+                        continue;
+                    }
                     uint8_t seed[5]; RustEntropy::fill(seed, sizeof seed);
                     result = rs_handheld_voice_announce(_ctx, seed, RustClock::epochSecs(), 1,
                         response.raw, sizeof response.raw, &rawLen) == RS_HANDHELD_OK

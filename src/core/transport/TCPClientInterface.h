@@ -28,6 +28,7 @@ public:
     uint32_t generation() const { return _generation; }
     const char* host() const { return _host; }
     uint16_t port() const { return _port; }
+    void rememberHub(const uint8_t identity[16]);
 
     // Raw-frame seam for the backend pump: HDLC-deframed RX frames go to
     // the sink; TX keeps the Header2 hub-wrap + HDLC framing path unchanged.

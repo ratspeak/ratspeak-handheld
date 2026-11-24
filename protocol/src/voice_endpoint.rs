@@ -84,11 +84,15 @@ pub unsafe extern "C" fn rs_handheld_voice_announce(
         }
         let random = compose_random_hash(unsafe { &*seed }, order);
         let mut payload = [0; 148];
-        let length = match id.create_announce_named(
-            VOICE_DESTINATION_NAME,
+        let Ok(stamp) = super::announce::endpoint_stamp(ctx, 1) else {
+            return RsHandheldStatus::Pending;
+        };
+        let length = match id.create_announce_stamped(
+            &name_hash(VOICE_DESTINATION_NAME),
             &random,
             None,
             &[],
+            stamp.as_ref(),
             &mut payload,
         ) {
             Ok(length) => length,

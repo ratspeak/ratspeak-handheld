@@ -364,6 +364,7 @@ pub(super) fn init_node_in<
         fill_none(addr_of_mut!((*p).paths.entries));
         // Zero valid integer storage directly; no table-sized stack temporary.
         addr_of_mut!((*p).paths.generations).write_bytes(0, 1);
+        addr_of_mut!((*p).paths.link_costs).write_bytes(0, 1);
         addr_of_mut!((*p).paths.last_generation).write(0);
         fill_none(addr_of_mut!((*p).announce_cache.entries));
         fill_none(addr_of_mut!((*p).announce_schedule.entries));
@@ -1470,6 +1471,93 @@ pub unsafe extern "C" fn rs_handheld_rns_tick(
             }
             None => RsHandheldStatus::ErrNotReady,
         }
+    })
+}
+
+/// Enable outgoing network stamps for this endpoint while retaining lenient ingress.
+/// # Safety
+/// `ctx` is live and owned by the calling task.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_enable_stamps(
+    ctx: *mut RsHandheldRns,
+) -> RsHandheldStatus {
+    guard(|| {
+        let Some(ctx) = (unsafe { ctx.as_mut() }) else {
+            return RsHandheldStatus::ErrInvalidArg;
+        };
+        let Some(mut node) = ctx.node else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        let node = unsafe { node.as_mut() };
+        let mut policy = node.stamp_policy();
+        policy.enable_stamping();
+        node.set_stamp_policy(policy);
+        RsHandheldStatus::Ok
+    })
+}
+
+/// Advance the queued path request by one bounded batch. The random starting
+/// nonce is used only for public proof of work and is never used as a key.
+/// # Safety
+/// `ctx` is live and owned by the caller, `seed` reads 14 fresh random bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_step_path_stamp(
+    ctx: *mut RsHandheldRns,
+    now_ms: u64,
+    seed: *const [u8; 14],
+) -> RsHandheldStatus {
+    guard(|| {
+        if ctx.is_null() || seed.is_null() {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let Some(mut node) = (unsafe { &mut *ctx }).node else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        let node = unsafe { node.as_mut() };
+        if !node.path_request_stamp_pending() {
+            return RsHandheldStatus::Ok;
+        }
+        let mut nonce = unsafe { *seed };
+        let mut counter = u64::from_le_bytes(nonce[..8].try_into().unwrap());
+        match node.step_path_request_stamp(now_ms, 256, |candidate| {
+            nonce[..8].copy_from_slice(&counter.to_le_bytes());
+            *candidate = nonce;
+            counter = counter.wrapping_add(1);
+        }) {
+            Ok(rns_lite_core::pr_stamper::StamperStep::TimedOut { .. }) => {
+                RsHandheldStatus::ErrRetry
+            }
+            Ok(_) => RsHandheldStatus::Ok,
+            Err(TransportError::Backpressure) => RsHandheldStatus::ErrCapacity,
+            Err(_) => RsHandheldStatus::ErrInternal,
+        }
+    })
+}
+
+/// The Link request cost for a destination. Zero indicates an unstamped request.
+/// # Safety
+/// `ctx` is live; `destination` is readable for 16 bytes and `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_link_cost(
+    ctx: *const RsHandheldRns,
+    destination: *const [u8; 16],
+    now_ms: u64,
+    out: *mut u16,
+) -> RsHandheldStatus {
+    guard(|| {
+        if ctx.is_null() || destination.is_null() || out.is_null() {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let Some(node) = (unsafe { &*ctx }).node else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        unsafe {
+            *out = node
+                .as_ref()
+                .link_request_cost_fp(&*destination, now_ms)
+                .unwrap_or(0)
+        };
+        RsHandheldStatus::Ok
     })
 }
 

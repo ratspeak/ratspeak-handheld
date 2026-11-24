@@ -198,6 +198,12 @@ void TCPClientInterface::loop(unsigned long budgetMs, size_t byteBudget) {
     }
 }
 
+void TCPClientInterface::rememberHub(const uint8_t identity[16]) {
+    handheld::assertDeviceOwner();
+    memcpy(_hubTransportId, identity, sizeof _hubTransportId);
+    _hubTransportIdKnown = true;
+}
+
 bool TCPClientInterface::send_outgoing(const uint8_t* rawData, size_t rawLen) {
     handheld::assertDeviceOwner();
     struct View { const uint8_t* p; size_t n; const uint8_t* data() const { return p; } size_t size() const { return n; } };
@@ -227,6 +233,7 @@ bool TCPClientInterface::send_outgoing(const uint8_t* rawData, size_t rawLen) {
         uint8_t destination_type = (flags >> 2) & 0x03;
         uint8_t packet_type = flags & 0x03;
         bool link_packet = destination_type == 0x03;
+        bool plain_packet = destination_type == 0x02;
 
         // Diagnostic: identify packet types going through TCP
         static const char* pt_names[] = {"DATA", "ANNOUNCE", "LINKREQ", "PROOF"};
@@ -238,7 +245,7 @@ bool TCPClientInterface::send_outgoing(const uint8_t* rawData, size_t rawLen) {
             Serial.printf("[TCP-DIAG] *** PROOF packet being sent via TCP! ***\n");
         }
 
-        if (packet_type != 0x01 && !link_packet) {  // Not ANNOUNCE or LINK traffic
+        if (packet_type != 0x01 && !link_packet && !plain_packet) {
             if (header_type == 0) {
                 // Header1 → wrap as Header2 (handles hops==1, hops==0, unknown path)
                 uint8_t new_flags = flags | 0x50;  // Set Header2 (bit 6) + Transport (bit 4)

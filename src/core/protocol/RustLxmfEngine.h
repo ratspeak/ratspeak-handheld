@@ -8,6 +8,7 @@
 #include "OutgoingContract.h"
 #include "PropagationNodes.h"
 #include "RustStampWork.h"
+#include "RustTicketStore.h"
 #include "RustPropagationInbox.h"
 
 class MessageStore;
@@ -34,6 +35,8 @@ public:
         LXMFManager::StatusCallback* statusCb = nullptr;
         const uint8_t* ourDestHash = nullptr;  // 16 bytes, our lxmf.delivery dest
         handheld::propagation::Nodes* propagation = nullptr;
+        FlashStore* flash = nullptr;
+        const char* identityHex = nullptr;
     };
 
     using Ticket = handheld::outgoing::Ticket;
@@ -66,7 +69,8 @@ public:
     // The memo owner retains this storage ticket and calls storedMessage only
     // after durable admission. Existing receipt owners retire on admission.
     handheld::storage::Submission requestRetry(const handheld::storage::RecordKey&,uint32_t revision);
-    bool propagationBusy() const { return _relay.ticket.valid() && !_relay.direct; }
+    bool propagationBusy() const { return _relay.ticket.valid(); }
+    void flushTickets(uint64_t now) { _tickets.flush(now, true); }
     RustPropagationInbox& inbox() { return _inbox; }
     const RustPropagationInbox& inbox() const { return _inbox; }
     void onLinkSetupFailure(const uint8_t peer[16], const rs_handheld_route_t& failedRoute);
@@ -101,7 +105,7 @@ private:
         rs_handheld_route_t route = {};
         uint32_t generation = 0, identityGeneration = 0, counter = 0, revision = 0;
         uint32_t proofWait = 0;
-        uint16_t flags = 0;
+        uint16_t flags = 0, stampRequestCost = 0;
         uint8_t storageSlot = UINT8_MAX;
         handheld::storage::Operation storageOperation = handheld::storage::Operation::CreateOutgoing;
         Phase phase = Phase::Free;
@@ -142,7 +146,9 @@ private:
     void setStatus(Ticket, LXMFStatus);
     void finishRouteFailure(Ticket);
     bool beginRelay(Ticket);
-    bool directStamp(Ticket, uint16_t costFp);
+    const uint8_t* directStamp(Ticket, uint16_t costFp);
+    void pollDirectStamp(uint64_t now);
+    void resetDirectStamp();
     void advanceRelay(Ticket);
     void prepareRelay(Ticket);
     bool settleRelayStorage(Ticket);
@@ -161,7 +167,7 @@ private:
         Stage stage = Stage::Select;
         uint16_t recipientCost = 0, nodeCost = 0, stampedCost = 0; // 8.8 fixed point
         bool prepared = false, verified = false, emitted = false, packet = false;
-        bool direct = false, haveRecipientStamp = false;
+        bool haveRecipientStamp = false;
     };
     static_assert(sizeof(RelayWork) <= handheld::ResourceBudget::RelayPreparation, "Review relay metadata budget");
     bool validatesReceipt(const OutgoingRow&, const rs_handheld_local_frame_t&) const;
@@ -174,6 +180,14 @@ private:
     OutgoingRow _rows[RowCount];
     BodyWorkspace _body;
     RelayWork _relay;
+    RustStampWork _directWork;
+    Ticket _directTicket;
+    struct StampResult {
+        uint8_t id[32]{}, stamp[32]{};
+        uint16_t value = 0;
+    } _directResults[4];
+    uint8_t _nextStampResult = 0;
+    RustTicketStore _tickets;
     handheld::storage::RecordKey _recoveryCursor;
     uint8_t _deletingPeer[16] = {};
     uint32_t _deletingCounter=0;

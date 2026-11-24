@@ -10,9 +10,9 @@ namespace handheld {
 struct ResourceBudget {
     // Mirrors the Rust compile-time guards in protocol/src/lib.rs; openTransport
     // also checks the linked artifact's MICRO node against MicroNode.
-    static constexpr size_t MicroNode = 33 * 1024;
+    static constexpr size_t MicroNode = 34 * 1024;
     static constexpr size_t ProtocolContext = 10 * 1024;
-    static constexpr size_t ProtocolBase = 43 * 1024; // Context plus MICRO node
+    static constexpr size_t ProtocolBase = 44 * 1024; // Context plus MICRO node
     static constexpr size_t ResourceBuffer = 4096;
     static constexpr size_t ResourceDirections = 2;
     static constexpr size_t DirectCodecScratch = 4096;
@@ -23,6 +23,7 @@ struct ResourceBudget {
     static constexpr size_t PropagationNodes = 2048; // Five per first-hop family plus manual pin.
     static constexpr size_t StampState = 384; // One Rust incremental job; never a full workblock.
     static constexpr size_t StampOwner = 128;
+    static constexpr size_t StampWorkerStack = 8192; // Shared by LXMF, destination and Link stamp jobs.
     static constexpr size_t RelayPreparation = 512; // One stamp owner plus metadata; no retained body.
     static constexpr size_t PropagationInbox = 256; // Journal and scalar state; shared codec/storage credits.
     static constexpr size_t RecipientStampCosts = 1344; // 32 bounded policy rows; codec reuses KeyMap's I/O buffer.

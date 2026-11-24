@@ -88,6 +88,7 @@ pub unsafe extern "C" fn rs_handheld_rns_load_identity(
                 ctx.own_path_request = None;
                 ctx.voice_enabled = false;
                 ctx.identity = Some(id);
+                ctx.destination_stamps = [None; 2];
                 RsHandheldStatus::Ok
             }
             _ => RsHandheldStatus::ErrInvalidArg,

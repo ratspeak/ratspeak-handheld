@@ -119,6 +119,7 @@ private:
     uint8_t liveTargets() const;
     uint32_t syncGeneration(uint8_t ifaceId);
     bool syncInterfaceFacts();
+    void pollTcpSynthesis();
     void invalidateInterface(uint8_t ifaceId);
     void replaceInterface(uint8_t ifaceId);
     static bool receiptHook(void*, handheld::TxReceipt, handheld::TxReceiptEvent);
@@ -134,6 +135,11 @@ private:
     RustPumpSink* _sink = nullptr;
     LoRaInterface* _lora = nullptr;
     TCPClientInterface* _tcp[MAX_TCP] = {};
+    struct TcpSynthesis {
+        uint64_t retryAt = 0;
+        bool sent = false, received = false;
+        rs_handheld_tunnel_peer_t peer{};
+    } _tcpSynthesis[MAX_TCP];
     size_t _tcpCount = 0;
     RnsAutoInterface* _auto = nullptr;
     WiFiInterface* _wifiAp = nullptr;

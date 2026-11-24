@@ -96,10 +96,15 @@ compile_error!("enable exactly one of `profile-small` / `profile-micro`");
 
 /// The single node type this artifact was compiled with. Keeping exactly one instantiation
 /// reachable lets --gc-sections strip the other profile's transport/table code entirely.
+#[cfg(any(feature = "profile-small", test))]
+type HandheldSmallNode =
+    LiteNode<256, 512, 64, 64, 32, 64, 64, 128, 64, rns_lite_core::Endpoint, 8, 4>;
+#[cfg(any(feature = "profile-micro", test))]
+type HandheldMicroNode = LiteNode<48, 64, 8, 8, 4, 8, 8, 64, 8, rns_lite_core::Endpoint, 3, 1>;
 #[cfg(feature = "profile-small")]
-type ActiveNode = rns_lite_core::SmallNode;
+type ActiveNode = HandheldSmallNode;
 #[cfg(feature = "profile-micro")]
-type ActiveNode = rns_lite_core::MicroNode;
+type ActiveNode = HandheldMicroNode;
 
 #[cfg(feature = "profile-small")]
 const ACTIVE_PROFILE: i32 = RS_HANDHELD_PROFILE_SMALL;
@@ -117,7 +122,8 @@ const ACTIVE_CONFIG: LiteConfig = LiteConfig::ESP32_LORA_TRANSPORT_MICRO;
 const _: () = {
     assert!(RS_HANDHELD_PROFILE_SMALL == 0);
     assert!(RS_HANDHELD_PROFILE_MICRO == 1);
-    assert!(core::mem::size_of::<rns_lite_core::MicroNode>() <= 33 * 1024);
+    #[cfg(any(feature = "profile-micro", test))]
+    assert!(core::mem::size_of::<HandheldMicroNode>() <= 34 * 1024);
 };
 
 /// Announce field sizes (fixed by the Reticulum wire format).
@@ -208,6 +214,7 @@ pub struct RsHandheldRns {
     /// consumes it immediately so its bounded response cache can preserve Python tag semantics.
     own_path_request: Option<OwnPathRequest>,
     voice_enabled: bool,
+    destination_stamps: [Option<rns_lite_core::identity::DestinationStamp>; 2],
 }
 
 // The context is one long-lived C-allocator allocation. Together with the caller-owned
@@ -217,9 +224,10 @@ pub struct RsHandheldRns {
 // ratchet/table growth.
 const _: () = {
     assert!(core::mem::size_of::<RsHandheldRns>() <= 10 * 1024);
+    #[cfg(any(feature = "profile-micro", test))]
     assert!(
-        core::mem::size_of::<RsHandheldRns>() + core::mem::size_of::<rns_lite_core::MicroNode>()
-            <= 42 * 1024
+        core::mem::size_of::<RsHandheldRns>() + core::mem::size_of::<HandheldMicroNode>()
+            <= 44 * 1024
     );
 };
 
@@ -355,6 +363,7 @@ pub unsafe extern "C" fn rs_handheld_rns_init(out: *mut *mut RsHandheldRns) -> R
             pending_announce_wire: None,
             own_path_request: None,
             voice_enabled: false,
+            destination_stamps: [None; 2],
         });
         // SAFETY: `out` is non-null and writable per the contract above.
         unsafe { *out = Box::into_raw(ctx) };
@@ -398,10 +407,12 @@ pub unsafe extern "C" fn rs_handheld_rns_shutdown(ctx: *mut RsHandheldRns) {
 }
 
 mod identity;
+mod known_costs;
 pub use identity::*;
 mod announce;
 pub use announce::*;
 mod transport;
+mod tunnel;
 pub use transport::*;
 mod lxmf;
 pub use lxmf::*;

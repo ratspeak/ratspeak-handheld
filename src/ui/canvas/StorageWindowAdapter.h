@@ -55,7 +55,7 @@ void pollStorageWindow(Window& window, LXMFManager& manager, ProtocolBackend* ba
             outgoing::StatusView status;
             if (query.kind == Window::Kind::Status && backend && backend->lxmfStatus(key, status)) {
                 Projection projection;
-                projection.counter = key.counter; projection.desired = uint8_t(status.desired);
+                projection.counter = key.counter; projection.desired = uint8_t(status.displayStatus());
                 projection.durable = uint8_t(status.durable); projection.error = status.error;
                 projection.flags = Projection::Available | (status.pending ? Projection::Pending : 0) |
                     (status.txSuppressed ? Projection::TxSuppressed : 0);

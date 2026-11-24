@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "ratspeak_protocol.h"
-#include "RecipientStampCosts.h"
 
 class FlashStore;
 class SDStore;
@@ -23,8 +22,8 @@ public:
     bool recall(const uint8_t destHash[16], uint8_t out[64]);
     size_t size() const;
     void learnCost(const rs_handheld_announce_event_t&, uint64_t wallSecs, uint64_t nowMs);
-    bool recallCost(const uint8_t destination[16], uint64_t wallSecs, uint64_t nowMs, uint16_t& cost) const {
-        return _costs.get(destination, wallSecs, nowMs, cost);
+    bool recallCost(const uint8_t destination[16], uint64_t, uint64_t, uint16_t& cost) const {
+        return rs_handheld_rns_known_dest_cost(_ctx, destination, &cost) == RS_HANDHELD_OK;
     }
 
     void loop(uint64_t nowMs);
@@ -37,18 +36,17 @@ public:
 private:
     bool restore(uint64_t nowMs, uint8_t* bytes, size_t capacity);
     bool migrateJson(uint64_t nowMs, uint8_t* bytes, size_t capacity);
-    bool persist(uint64_t nowMs, uint8_t* bytes, size_t capacity);
+    bool persist(uint8_t* bytes, size_t capacity);
     bool persistCosts(uint8_t* bytes, size_t capacity);
 
     FlashStore* _flash = nullptr;
     rs_handheld_rns_t* _ctx = nullptr;
     std::vector<uint8_t> _blob; // Guaranteed fallback on unreserved boards.
-    bool _dirty = false, _sharedScratch = false;
+    bool _dirty = false, _costsDirty = false, _sharedScratch = false;
     // Last actual I/O attempts; a refused storage lease has its shorter retry.
     uint64_t _lastSaveMs = 0;
     uint64_t _lastCostSaveMs = 0;
     uint64_t _lastBorrowAttemptMs = 0;
-    handheld::propagation::RecipientStampCosts _costs;
 
     static constexpr uint64_t SAVE_INTERVAL_MS = 60000;
     static constexpr uint64_t BUSY_RETRY_MS = 1000;
@@ -57,5 +55,6 @@ private:
     static constexpr const char* PATH_BLOB = "/transport/known_dests.bin";
     static constexpr const char* PATH_BLOB_BACKUP = "/transport/known_dests.bin.bak";
     static constexpr const char* PATH_LEGACY_JSON = "/transport/keymap.json";
-    static constexpr const char* PATH_COSTS = "/transport/delivery_costs.bin";
+    static constexpr const char* PATH_COSTS = "/transport/known_costs.bin";
+    static constexpr const char* PATH_LEGACY_COSTS = "/transport/delivery_costs.bin";
 };

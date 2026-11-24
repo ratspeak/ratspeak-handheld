@@ -1,6 +1,10 @@
 //! Signed announce creation and validation.
 
 use super::*;
+use rns_lite_core::identity::{
+    AnnounceStampExt, AnnounceStamping, DestinationStamp, announce_stamping,
+};
+use rns_lite_core::stamps::destination_stamp_material;
 
 /// Max `app_data` an announce can carry, sized to the real single-packet wire bound (`MDU - fixed`)
 /// in `rns-lite-core`, NOT an arbitrary cap — so ingest accepts any network-valid announce (a long
@@ -22,7 +26,7 @@ const _: () = assert!(RS_HANDHELD_ANNOUNCE_STATE_BLOB_MAX == 71);
 // ABI pin: the C header's `#define RS_HANDHELD_ANNOUNCE_MAX_APP_DATA` and the inline `app_data`
 // field of `rs_handheld_announce_event_t` MUST equal this. If MTU/field sizes ever change this,
 // the build breaks here and forces the header to be updated in lockstep.
-const _: () = assert!(RS_HANDHELD_ANNOUNCE_MAX_APP_DATA == 333);
+const _: () = assert!(RS_HANDHELD_ANNOUNCE_MAX_APP_DATA == 317);
 
 /// A validated inbound announce, for the C++ `AnnounceManager`. Plain `#[repr(C)]` data —
 /// `app_data` is an inline fixed buffer (`app_data_len` valid bytes; rest zero) so the whole
@@ -37,6 +41,111 @@ pub struct RsHandheldAnnounceEvent {
     pub ratchet: [u8; RATCHET_LEN],
     pub app_data_len: u32,
     pub app_data: [u8; RS_HANDHELD_ANNOUNCE_MAX_APP_DATA],
+}
+
+fn endpoint_name(endpoint: u8) -> Option<&'static str> {
+    match endpoint {
+        0 => Some(LXMF_DELIVERY_NAME),
+        1 => Some(VOICE_DESTINATION_NAME),
+        _ => None,
+    }
+}
+
+fn endpoint_material(id: &LocalIdentity, name: &str) -> [u8; 90] {
+    destination_stamp_material(
+        &id.destination_hash(name),
+        id.public_key(),
+        &name_hash(name),
+    )
+}
+
+pub(super) fn endpoint_stamp(
+    ctx: &RsHandheldRns,
+    endpoint: u8,
+) -> Result<Option<AnnounceStampExt>, u16> {
+    let policy = ctx.node.map_or(StampPolicy::DEFAULT, |node| {
+        unsafe { node.as_ref() }.stamp_policy()
+    });
+    let link_cost = if endpoint == 0 { Some(832) } else { None }; // LXMF delivery cost 3.25.
+    match announce_stamping(
+        &policy,
+        ctx.destination_stamps[usize::from(endpoint)].as_ref(),
+        None,
+        link_cost,
+    ) {
+        AnnounceStamping::Unstamped => Ok(None),
+        AnnounceStamping::Stamped(stamp) => Ok(Some(stamp)),
+        AnnounceStamping::NeedsStamp { target_fp } => Err(target_fp),
+    }
+}
+
+/// `Pending` means generation is needed. It publishes the public material
+/// and target; `Ok` means an announce can be built immediately.
+/// # Safety
+/// `ctx` is live, `material` and `cost_fp` are writable for their declared widths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_destination_stamp_status(
+    ctx: *const RsHandheldRns,
+    endpoint: u8,
+    material: *mut [u8; 90],
+    cost_fp: *mut u16,
+) -> RsHandheldStatus {
+    guard(|| {
+        let Some(name) = endpoint_name(endpoint) else {
+            return RsHandheldStatus::ErrInvalidArg;
+        };
+        if ctx.is_null() || material.is_null() || cost_fp.is_null() {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let ctx = unsafe { &*ctx };
+        let Some(id) = &ctx.identity else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        let Err(target) = endpoint_stamp(ctx, endpoint) else {
+            return RsHandheldStatus::Ok;
+        };
+        unsafe {
+            *material = endpoint_material(id, name);
+            *cost_fp = target;
+        }
+        RsHandheldStatus::Pending
+    })
+}
+
+/// Verify a stored or newly generated stamp against the active identity.
+/// # Safety
+/// `ctx` is live and exclusively owned; `stamp` is readable for 14 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_install_destination_stamp(
+    ctx: *mut RsHandheldRns,
+    endpoint: u8,
+    stamp: *const [u8; 14],
+) -> RsHandheldStatus {
+    guard(|| {
+        let Some(name) = endpoint_name(endpoint) else {
+            return RsHandheldStatus::ErrInvalidArg;
+        };
+        if ctx.is_null() || stamp.is_null() {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let ctx = unsafe { &mut *ctx };
+        let Some(id) = &ctx.identity else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        let target = ctx
+            .node
+            .map_or(StampPolicy::DEFAULT, |node| {
+                unsafe { node.as_ref() }.stamp_policy()
+            })
+            .destination_target_value_fp(None);
+        let Some(held) =
+            DestinationStamp::verify(&endpoint_material(id, name), unsafe { &*stamp }, target)
+        else {
+            return RsHandheldStatus::ErrCrypto;
+        };
+        ctx.destination_stamps[usize::from(endpoint)] = Some(held);
+        RsHandheldStatus::Ok
+    })
 }
 
 /// Build a signed `lxmf.delivery` `announce_data` payload for the active identity.
@@ -119,7 +228,17 @@ pub unsafe extern "C" fn rs_handheld_rns_announce(
         };
         let out_slice = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
 
-        match id.create_lxmf_announce(&random_hash, ratchet_ref, app, out_slice) {
+        let Ok(stamp) = endpoint_stamp(unsafe { &*ctx }, 0) else {
+            return RsHandheldStatus::Pending;
+        };
+        match id.create_announce_stamped(
+            &name_hash(LXMF_DELIVERY_NAME),
+            &random_hash,
+            ratchet_ref,
+            app,
+            stamp.as_ref(),
+            out_slice,
+        ) {
             Ok(n) => {
                 // SAFETY: out_len / out_dest_hash non-null and writable per the contract.
                 unsafe {

@@ -43,6 +43,12 @@ bool fromHex(const char* hex, size_t hexLen, uint8_t* out, size_t outLen) {
     }
     return true;
 }
+
+uint32_t checksum(const uint8_t* data, size_t length) {
+    uint32_t hash = 2166136261u;
+    while (length--) hash = (hash ^ *data++) * 16777619u;
+    return hash;
+}
 }  // namespace
 
 bool RustKeyMap::begin(FlashStore* flash, rs_handheld_rns_t* ctx, int32_t profile,
@@ -51,13 +57,13 @@ bool RustKeyMap::begin(FlashStore* flash, rs_handheld_rns_t* ctx, int32_t profil
     _ctx = ctx;
     const size_t cap = profile == RS_HANDHELD_PROFILE_MICRO ? MICRO_BLOB_MAX : SMALL_BLOB_MAX;
     static_assert(MICRO_BLOB_MAX <= handheld::storage::Budget::ReducedLegacyScratch &&
-                  handheld::propagation::RecipientStampCosts::BlobMax <= MICRO_BLOB_MAX);
+                  RS_HANDHELD_KNOWN_COSTS_BLOB_MAX <= MICRO_BLOB_MAX);
     _sharedScratch = profile == RS_HANDHELD_PROFILE_MICRO && handheld::storage::legacyMessageArena().available();
     if (_sharedScratch) std::vector<uint8_t>().swap(_blob);
     else _blob.assign(cap, 0);
     _dirty = false;
     _lastSaveMs = nowMs;
-    _lastCostSaveMs = nowMs; _costs = {};
+    _lastCostSaveMs = nowMs; _costsDirty = false;
     _lastBorrowAttemptMs = nowMs - BUSY_RETRY_MS;
     if (!_flash || !_ctx) return false;
     KeyMapScratch scratch(_sharedScratch, _blob.data(), cap);
@@ -65,15 +71,21 @@ bool RustKeyMap::begin(FlashStore* flash, rs_handheld_rns_t* ctx, int32_t profil
 
     const bool hadBlob = _flash->exists(PATH_BLOB) || _flash->exists(PATH_BLOB_BACKUP);
     bool restored = restore(nowMs, scratch.data(), scratch.capacity());
-    size_t costsLength = 0;
-    if (_flash->readFileFully(PATH_COSTS, scratch.data(), handheld::propagation::RecipientStampCosts::BlobMax, costsLength))
-        _costs.restore(scratch.data(), costsLength); // Invalid optional metadata stays unknown.
     if (!restored && _flash->exists(PATH_LEGACY_JSON)) {
-        return migrateJson(nowMs, scratch.data(), scratch.capacity());
+        if (!migrateJson(nowMs, scratch.data(), scratch.capacity())) return false;
+        restored = true;
     } else if (restored && _flash->exists(PATH_LEGACY_JSON)) {
         // A valid Rust blob is authoritative; a leftover JSON is a completed or
         // interrupted migration artifact and must not overwrite newer LRU state.
         _flash->remove(PATH_LEGACY_JSON);
+    }
+    const bool haveCosts = _flash->exists(PATH_COSTS);
+    const char* costPath = haveCosts ? PATH_COSTS : PATH_LEGACY_COSTS;
+    size_t costsLength = 0;
+    if (restored && _flash->exists(costPath) &&
+        _flash->readFileFully(costPath, scratch.data(), RS_HANDHELD_KNOWN_COSTS_BLOB_MAX, costsLength) &&
+        rs_handheld_rns_known_costs_import(_ctx, scratch.data(), costsLength) == RS_HANDHELD_OK) {
+        _costsDirty = !haveCosts;
     }
     return restored || !hadBlob;
 } catch (const std::bad_alloc&) {
@@ -125,7 +137,7 @@ bool RustKeyMap::migrateJson(uint64_t nowMs, uint8_t* bytes, size_t capacity) {
     _dirty = true;
     // begin() already owns the scratch/lease. Do not recursively borrow it.
     _lastSaveMs = nowMs;
-    if (!persist(nowMs, bytes, capacity)) {
+    if (!persist(bytes, capacity)) {
         Serial.println("[RUST-KEYS] legacy keymap migration persist failed; retained");
         return false;
     }
@@ -141,7 +153,7 @@ bool RustKeyMap::learn(const uint8_t destHash[16], const uint8_t publicKey[64], 
     const rs_handheld_status_t st =
         rs_handheld_rns_known_dest_learn(_ctx, destHash, publicKey, nowMs, &changed);
     if (st != RS_HANDHELD_OK) return false;
-    if (changed) _dirty = true;
+    if (changed) _dirty = _costsDirty = true;
     return true;
 }
 
@@ -164,15 +176,16 @@ size_t RustKeyMap::size() const {
 
 void RustKeyMap::loop(uint64_t nowMs) { flush(nowMs, false); }
 
-void RustKeyMap::learnCost(const rs_handheld_announce_event_t& event, uint64_t wallSecs, uint64_t nowMs) {
-    uint8_t known = 0; uint16_t cost = 0;
-    if (rs_handheld_lxmf_delivery_cost(event.app_data, event.app_data_len, &known, &cost) == RS_HANDHELD_OK)
-        _costs.learn(event.destination_hash, known != 0, cost, wallSecs, nowMs);
+void RustKeyMap::learnCost(const rs_handheld_announce_event_t& event, uint64_t, uint64_t) {
+    uint8_t known = 0, changed = 0; uint16_t cost = 0;
+    if (rs_handheld_lxmf_delivery_cost(event.app_data, event.app_data_len, &known, &cost) == RS_HANDHELD_OK &&
+        known && rs_handheld_rns_known_dest_set_cost(_ctx, event.destination_hash, cost, &changed) == RS_HANDHELD_OK &&
+        changed) _dirty = _costsDirty = true;
 }
 
 bool RustKeyMap::flush(uint64_t nowMs, bool force) try {
     const bool keysDue = _dirty && (force || nowMs - _lastSaveMs >= SAVE_INTERVAL_MS);
-    const bool costsDue = _costs.dirty() && (force || nowMs - _lastCostSaveMs >= SAVE_INTERVAL_MS);
+    const bool costsDue = _costsDirty && (force || nowMs - _lastCostSaveMs >= SAVE_INTERVAL_MS);
     if (!keysDue && !costsDue) return true;
     if (!_flash || !_ctx || (!force && nowMs - _lastBorrowAttemptMs < BUSY_RETRY_MS)) return false;
     _lastBorrowAttemptMs = nowMs;
@@ -181,9 +194,9 @@ bool RustKeyMap::flush(uint64_t nowMs, bool force) try {
     bool ok = true;
     if (keysDue) {
         _lastSaveMs = nowMs; // Failed I/O does not rewrite every owner poll.
-        ok = persist(nowMs, scratch.data(), scratch.capacity());
+        ok = persist(scratch.data(), scratch.capacity());
     }
-    if (costsDue) {
+    if (costsDue && !_dirty) {
         _lastCostSaveMs = nowMs; // Failed optional writes do not hammer flash every poll.
         ok = persistCosts(scratch.data(), scratch.capacity()) && ok;
     }
@@ -195,29 +208,25 @@ bool RustKeyMap::flush(uint64_t nowMs, bool force) try {
 }
 
 bool RustKeyMap::persistCosts(uint8_t* bytes, size_t capacity) {
-    if (!_flash || !bytes || capacity < handheld::propagation::RecipientStampCosts::BlobMax) return false;
-    const size_t length = _costs.encode(bytes, handheld::propagation::RecipientStampCosts::BlobMax);
-    if (!length || !_flash->writeAtomic(PATH_COSTS, bytes, length)) return false;
-    // FlashStore's atomic writer verifies exact bytes before promotion. Do not
-    // reimport the live cache: doing so would discard current-boot monotonic ages.
-    _costs.committed(); return true;
+    size_t length = 0;
+    if (rs_handheld_rns_known_costs_export(_ctx, bytes, capacity, &length) != RS_HANDHELD_OK ||
+        !_flash->writeAtomic(PATH_COSTS, bytes, length)) return false;
+    _costsDirty = false;
+    return true;
 }
 
-bool RustKeyMap::persist(uint64_t nowMs, uint8_t* bytes, size_t capacity) {
+bool RustKeyMap::persist(uint8_t* bytes, size_t capacity) {
     if (!_flash || !_ctx || !bytes || !capacity) return false;
     size_t len = 0;
-    if (rs_handheld_rns_known_dest_export(_ctx, bytes, capacity, &len) !=
-            RS_HANDHELD_OK ||
-        len == 0 || !_flash->writeAtomic(PATH_BLOB, bytes, len)) {
+    if (rs_handheld_rns_known_dest_export(_ctx, bytes, capacity, &len) != RS_HANDHELD_OK || !len) {
         return false;
     }
-
+    const auto expected = checksum(bytes, len);
     size_t readLen = 0;
-    if (!_flash->readFileFully(PATH_BLOB, bytes, capacity, readLen) || readLen != len ||
-        rs_handheld_rns_known_dest_import(_ctx, bytes, readLen, nowMs) != RS_HANDHELD_OK) {
-        Serial.println("[RUST-KEYS] destination blob readback validation failed");
-        return false;
-    }
+    if (!_flash->writeAtomic(PATH_BLOB, bytes, len) ||
+        !_flash->readFileFully(PATH_BLOB, bytes, capacity, readLen) || readLen != len ||
+        checksum(bytes, readLen) != expected) return false;
+    // The stored blob now matches the live export. Reimport would reset live policies.
     _dirty = false;
     return true;
 }

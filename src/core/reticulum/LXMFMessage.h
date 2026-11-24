@@ -41,6 +41,7 @@ struct LXMFMessage {
         switch (status) {
             case LXMFStatus::DRAFT: return "DRAFT";
             case LXMFStatus::QUEUED: return "QUEUED";
+            case LXMFStatus::STAMPING: return "STAMPING";
             case LXMFStatus::SENDING: return "SENDING";
             case LXMFStatus::SENT: return "SENT";
             case LXMFStatus::DELIVERED: return "DELIVERED";

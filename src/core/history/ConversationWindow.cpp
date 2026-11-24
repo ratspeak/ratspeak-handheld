@@ -340,7 +340,7 @@ template<size_t N> bool ConversationWindow<N>::statusResult(const storage::Resul
         result.key.counter != current.lastOutgoingCounter || result.revision != c.sampledStatusRevision ||
         result.revision != c.observedStatusRevision) return false;
     StatusProjection projection; std::memcpy(&projection, bytes, sizeof(projection));
-    if (projection.counter != result.key.counter || projection.desired > handheld::messaging::LastStatus ||
+    if (projection.counter != result.key.counter || !handheld::messaging::validDisplayStatus(projection.desired) ||
         projection.durable > handheld::messaging::LastStatus || projection.error > storage::Error::Internal ||
         (projection.flags & ~(StatusProjection::Available | StatusProjection::Pending | StatusProjection::TxSuppressed))) return false;
     if (!(projection.flags & StatusProjection::Available)) {
@@ -356,6 +356,7 @@ template<size_t N> bool ConversationWindow<N>::statusResult(const storage::Resul
 }
 template<size_t N> void ConversationWindow<N>::unavailableStatus(storage::Error error) {
     auto& c = _control.value; auto& current = mutableRow(c.index);
+    if (current.status == uint8_t(LXMFStatus::STAMPING)) current.status = current.durableStatus;
     const auto& previous = candidate();
     if (!(current.flags & Row::StatusFresh) && c.held && previous.info.value.identity == c.identity) {
         for (size_t i = 0; i < previous.info.value.count; ++i) {

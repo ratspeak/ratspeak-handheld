@@ -6,6 +6,7 @@
 inline const char* messageStatusLabel(LXMFStatus status) {
     switch (status) {
         case LXMFStatus::QUEUED: return "queued";
+        case LXMFStatus::STAMPING: return "stamping";
         case LXMFStatus::SENDING: return "sending";
         case LXMFStatus::SENT: return "sent";
         case LXMFStatus::DELIVERED: return "delivered";

@@ -55,8 +55,8 @@ def main() -> int:
             key, value = line.split(": ", 1)
             provenance[key] = value
 
-    if len(expected) != 159:
-        raise SystemExit(f"C ABI declaration count drifted: expected 159, found {len(expected)}")
+    if len(expected) != 174:
+        raise SystemExit(f"C ABI declaration count drifted: expected 174, found {len(expected)}")
 
     source_roots = {
         "rsReticulumLite": ROOT.parent / "rsReticulumLite",

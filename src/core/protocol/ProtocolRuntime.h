@@ -166,6 +166,9 @@ private:
     AnnounceResult buildAnnouncePacket(const uint8_t* appData, size_t len, uint8_t context,
                                       uint8_t* raw, size_t capacity, size_t& rawLen);
     AnnounceResult emitAnnounce(const uint8_t* appData, size_t len);
+    bool ensureDestinationStamp(uint8_t endpoint);
+    void persistDestinationStamps(uint64_t now);
+    void destinationStampPath(uint8_t endpoint, char (&path)[64]) const;
     void pollPathResponses();
     void promotePathResponse(uint8_t ifaceId, uint64_t now);
     void pollPropagation();
@@ -246,6 +249,11 @@ private:
     uint8_t _voiceHash[16]{};
     uint64_t _nextVoiceAnnounce=0;
     bool _voiceEnabled=false;
+    FlashStore* _stampFlash = nullptr;
+    RustStampWork _destinationWork;
+    uint8_t _stampEndpoint = 0, _stampRead = 0, _stampDirty = 0;
+    uint8_t _stampBytes[2][14] = {};
+    uint64_t _stampRetryAt = 0, _stampSaveAt = 0;
     handheld::propagation::Nodes _propagationNodes;
     uint64_t _nextPropagationPoll = 0;
     static_assert(sizeof(handheld::propagation::Nodes) <= handheld::ResourceBudget::PropagationNodes,

@@ -36,6 +36,7 @@ struct InitialResult {
 struct StatusView {
     LXMFStatus desired = LXMFStatus::QUEUED, durable = LXMFStatus::QUEUED;
     storage::Error error = storage::Error::None;
-    bool pending = false, txSuppressed = false;
+    bool pending = false, txSuppressed = false, stamping = false;
+    LXMFStatus displayStatus() const { return stamping ? LXMFStatus::STAMPING : desired; }
 };
 } // namespace handheld::outgoing

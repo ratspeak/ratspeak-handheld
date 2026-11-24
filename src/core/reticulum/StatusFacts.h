@@ -17,7 +17,7 @@ struct StatusFacts {
 // and only before the new row has received an explicit fresh projection.
 inline StatusFacts retainKnownStatus(StatusFacts current, StatusFacts known) {
     if (known.revision >= current.revision) {
-        current.desired = known.desired;
+        current.desired = known.desired == uint8_t(LXMFStatus::STAMPING) ? known.durable : known.desired;
         current.durable = known.durable;
         current.pending = known.pending;
         current.suppressed = known.suppressed;

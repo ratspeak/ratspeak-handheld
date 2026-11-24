@@ -90,6 +90,20 @@ rs_handheld_status_t rs_handheld_stamp_step(rs_handheld_stamp_t *job, uint16_t r
 rs_handheld_status_t rs_handheld_stamp_cancel(rs_handheld_stamp_t *job);
 void rs_handheld_stamp_destroy(rs_handheld_stamp_t *job); /* null is a no-op */
 
+typedef struct RsHandheldNetworkStamp rs_handheld_network_stamp_t;
+/* Kind 0 is a destination stamp, kind 1 an initiator Link key. The Link result
+ * is a private key and must be wiped after use. Both job types are exclusive. */
+rs_handheld_status_t rs_handheld_network_stamp_create(uint8_t kind, const uint8_t material[90],
+    uint16_t cost_fp, const uint8_t seed[32], rs_handheld_network_stamp_t **out);
+rs_handheld_status_t rs_handheld_network_stamp_step(rs_handheld_network_stamp_t *job,
+    uint32_t attempts, void (*fill)(uint8_t *, size_t), rs_handheld_stamp_progress_t *out);
+void rs_handheld_network_stamp_destroy(rs_handheld_network_stamp_t *job);
+/* Endpoint 0 is delivery and 1 is voice. Status writes outputs only on Pending. */
+rs_handheld_status_t rs_handheld_rns_destination_stamp_status(const rs_handheld_rns_t *ctx,
+    uint8_t endpoint, uint8_t material[90], uint16_t *cost_fp);
+rs_handheld_status_t rs_handheld_rns_install_destination_stamp(rs_handheld_rns_t *ctx,
+    uint8_t endpoint, const uint8_t stamp[14]);
+
 /* Bounded relay codecs. Buffers are exclusive; all other inputs/outputs are
  * disjoint and non-null. Crypto failure invalidates buffer contents. All scalar
  * outputs publish only on success. Capacity is at most RESOURCE_DATA_MAX. */
@@ -168,11 +182,10 @@ rs_handheld_status_t rs_handheld_rns_export_identity(const rs_handheld_rns_t *ct
  * signed_data   = dest_hash(16) || pub(64) || name_hash(10) || random_hash(10) || [ratchet(32)] || app_data
  */
 
-/* Max app_data an announce can carry: the real single-packet wire bound
- * (MTU - HEADER_MINSIZE - fixed fields = 500 - 19 - 148), NOT an arbitrary cap, so ingest accepts
- * any network-valid announce. MUST equal RS_HANDHELD_ANNOUNCE_MAX_APP_DATA in src/lib.rs (a compile-time
- * assert there pins it to 333). */
-#define RS_HANDHELD_ANNOUNCE_MAX_APP_DATA 333u
+/* Max announce app_data with room for a forwarding transport ID and a ratchet
+ * (MTU - HEADER_MAXSIZE - fixed fields = 500 - 35 - 148).
+ * Must equal RS_HANDHELD_ANNOUNCE_MAX_APP_DATA in src/lib.rs. */
+#define RS_HANDHELD_ANNOUNCE_MAX_APP_DATA 317u
 
 /* A validated inbound announce, for the C++ AnnounceManager. POD; the caller allocates it.
  * Layout MUST match RsHandheldAnnounceEvent in src/lib.rs (#[repr(C)]): same field order/types.
@@ -344,6 +357,14 @@ typedef struct rs_handheld_route {
 /* Largest versioned known-destination blob (SMALL profile: 128 entries). MICRO blobs are smaller;
  * using this cap for both profiles keeps the persistence shim artifact-independent. */
 #define RS_HANDHELD_KNOWN_DESTINATIONS_BLOB_MAX 11527u
+#define RS_HANDHELD_KNOWN_COSTS_BLOB_MAX 2316u
+rs_handheld_status_t rs_handheld_rns_known_dest_set_cost(rs_handheld_rns_t *, const uint8_t destination[16],
+                                                        uint16_t cost_fp, uint8_t *changed);
+rs_handheld_status_t rs_handheld_rns_known_dest_cost(const rs_handheld_rns_t *, const uint8_t destination[16],
+                                                    uint16_t *cost_fp);
+rs_handheld_status_t rs_handheld_rns_known_costs_export(const rs_handheld_rns_t *, uint8_t *out,
+                                                      size_t capacity, size_t *length);
+rs_handheld_status_t rs_handheld_rns_known_costs_import(rs_handheld_rns_t *, const uint8_t *data, size_t length);
 
 /* Open the transport node for the context IN PLACE in the CALLER-owned buffer buf[buf_len]:
  * transport_id[16] is this node's transport address, transport_enabled is 1 to participate as
@@ -525,6 +546,22 @@ rs_handheld_status_t rs_handheld_rns_outbound_lifetime_is_live(const rs_handheld
 /* Run time-based maintenance (table expiry + dispatch of due announce rebroadcasts). Call
  * periodically with a monotonic millisecond clock. RS_HANDHELD_ERR_NOT_READY if no node is open. */
 rs_handheld_status_t rs_handheld_rns_tick(rs_handheld_rns_t *ctx, uint64_t now_ms);
+rs_handheld_status_t rs_handheld_rns_enable_stamps(rs_handheld_rns_t *ctx);
+rs_handheld_status_t rs_handheld_rns_step_path_stamp(rs_handheld_rns_t *ctx, uint64_t now_ms,
+                                                   const uint8_t seed[14]);
+rs_handheld_status_t rs_handheld_rns_link_cost(const rs_handheld_rns_t *ctx,
+                                            const uint8_t destination[16], uint64_t now_ms,
+                                            uint16_t *out_cost_fp);
+typedef struct rs_handheld_tunnel_peer {
+    uint8_t identity[16];
+    uint16_t destination_cost_fp, path_cost_fp;
+    uint8_t transport, has_costs;
+} rs_handheld_tunnel_peer_t;
+rs_handheld_status_t rs_handheld_rns_tcp_synthesis(const rs_handheld_rns_t *ctx,
+    const uint8_t *interface_name, size_t interface_length, const uint8_t random_hash[16],
+    uint8_t *out, size_t capacity, size_t *length);
+rs_handheld_status_t rs_handheld_rns_tcp_synthesis_parse(const uint8_t *raw, size_t length,
+                                                         rs_handheld_tunnel_peer_t *out);
 
 /* Write 1/0 to *out_has_path for whether a live path to destination_hash[16] is known. */
 rs_handheld_status_t rs_handheld_rns_has_path(const rs_handheld_rns_t *ctx, const uint8_t destination_hash[16],
@@ -781,7 +818,11 @@ typedef struct rs_handheld_audio_view {
 typedef struct rs_handheld_media_view {
     rs_handheld_lxmf_view_t message;
     rs_handheld_audio_view_t audio;
+    double ticket_expires; /* Zero when the signed message offers no usable ticket field. */
+    uint8_t ticket[16];
 } rs_handheld_media_view_t;
+rs_handheld_status_t rs_handheld_lxmf_append_ticket_stamp(uint8_t *buffer, size_t length,
+    size_t capacity, const uint8_t message_id[32], const uint8_t ticket[16], size_t *out_length);
 /* Authenticated text/audio spans borrow the exact packed input. No spans/key
  * are published on authentication failure. No proof/storage/playback side effect. */
 rs_handheld_status_t rs_handheld_rns_lxmf_parse_media_view(const rs_handheld_rns_t *ctx,
