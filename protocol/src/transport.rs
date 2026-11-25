@@ -359,7 +359,11 @@ pub(super) fn init_node_in<
         addr_of_mut!((*p).transport_id).write(transport_id);
         addr_of_mut!((*p).local).write(Endpoint::LOCAL_EMPTY);
         addr_of_mut!((*p).announce_admission).write(AnnounceAdmission::new());
-        addr_of_mut!((*p).known_destinations).write(KnownDestinations::new());
+        // Copy the constructor's promoted constant directly into the node. The
+        // Xtensa compiler can put a by-value KnownDestinations on the otherwise
+        // bounded startup stack when the table has multiple nonzero sentinels.
+        let empty = const { &KnownDestinations::<KNOWN_DESTINATIONS>::new() };
+        addr_of_mut!((*p).known_destinations).copy_from_nonoverlapping(empty, 1);
         fill_none(addr_of_mut!((*p).packet_hashes.entries));
         fill_none(addr_of_mut!((*p).paths.entries));
         // Zero valid integer storage directly; no table-sized stack temporary.
