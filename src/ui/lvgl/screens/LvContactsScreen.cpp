@@ -2,6 +2,7 @@
 #include "Theme.h"
 #include "LvTheme.h"
 #include "LvInput.h"
+#include "LvSetIfChanged.h"
 #include "LxmFaceAvatar.h"
 #include "UIManager.h"
 #include <Arduino.h>
@@ -106,13 +107,15 @@ void LvContactsScreen::createUI(lv_obj_t* parent) {
     lv_obj_set_layout(_list, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(_list, LV_OBJ_FLAG_HIDDEN);
+}
 
-    _lastContactCount = -1;
-    rebuildList();
+void LvContactsScreen::destroyUI() {
+    _contactHexes.clear(); _contactNames.clear(); _contactNodes.clear(); _ageLabels.clear();
+    _list = nullptr; _emptyState = nullptr;
+    LvScreen::destroyUI();
 }
 
 void LvContactsScreen::onEnter() {
-    _lastContactCount = -1;
 #if HAS_TOUCH
     _focusActive = false;
 #endif
@@ -120,18 +123,51 @@ void LvContactsScreen::onEnter() {
 }
 
 void LvContactsScreen::refreshUI() {
-    if (!_am) return;
-    unsigned long now = millis();
-    int contacts = 0;
-    for (const auto& n : _am->nodes()) { if (n.saved) contacts++; }
-    if (contacts != _lastContactCount || now - _lastRebuild >= REBUILD_INTERVAL_MS) {
-        rebuildList();
+    if (!_am || !_list) return;
+    const unsigned long now = millis();
+    if (_am->revision() != _nodeRevision) {
+        _nodeRevision = _am->revision();
+        const auto contacts = sortedContacts();
+        bool same = contacts.size() == _contactHexes.size();
+        for (size_t i = 0; same && i < contacts.size(); ++i)
+            same = contacts[i].hex == _contactHexes[i] && contacts[i].name == _contactNames[i];
+        if (!same) { rebuildList(contacts); return; }
+        for (size_t i = 0; i < contacts.size(); ++i) _contactNodes[i] = contacts[i].node;
+        updateAges(now);
+    } else if (now - _lastAgeRefresh >= AGE_REFRESH_MS) {
+        updateAges(now);
+    }
+}
+
+std::vector<LvContactsScreen::Contact> LvContactsScreen::sortedContacts() const {
+    const auto& nodes = _am->nodes();
+    std::vector<Contact> contacts;
+    for (int i = 0; i < (int)nodes.size(); i++) {
+        if (nodes[i].saved) contacts.push_back({displayNameFor(nodes[i]), nodes[i].hash.toHex(), i});
+    }
+    std::sort(contacts.begin(), contacts.end(), [](const Contact& a, const Contact& b) {
+        if (a.name == b.name) return a.hex < b.hex;
+        return a.name < b.name;
+    });
+    return contacts;
+}
+
+void LvContactsScreen::updateAges(unsigned long now) {
+    _lastAgeRefresh = now;
+    const auto& nodes = _am->nodes();
+    for (size_t i = 0; i < _ageLabels.size(); ++i) {
+        const int node = _contactNodes[i];
+        if (node < (int)nodes.size()) LvSet::text(_ageLabels[i], contactMetaFor(nodeAgeMs(nodes[node], now)).c_str());
     }
 }
 
 void LvContactsScreen::rebuildList() {
-    if (!_am || !_list) return;
-    _lastRebuild = millis();
+    if (_am && _list) rebuildList(sortedContacts());
+}
+
+void LvContactsScreen::rebuildList(const std::vector<Contact>& contacts) {
+    _nodeRevision = _am->revision();
+    _lastAgeRefresh = millis();
     std::string focusedHex;
     auto* focused = lv_group_get_focused(LvInput::group());
     if (focused && lv_obj_get_parent(focused) == _list) {
@@ -139,25 +175,12 @@ void LvContactsScreen::rebuildList() {
         if (index >= 0 && index < (int)_contactHexes.size()) focusedHex = _contactHexes[index];
     }
     lv_obj_t* restoredFocus = nullptr;
-    _contactHexes.clear();
+    _contactHexes.clear(); _contactNames.clear(); _contactNodes.clear(); _ageLabels.clear();
 
     lv_obj_clean(_list);
-    _avatarBuffers.clear();
 
     const auto& nodes = _am->nodes();
-    std::vector<int> contactIndices;
-    for (int i = 0; i < (int)nodes.size(); i++) {
-        if (nodes[i].saved) contactIndices.push_back(i);
-    }
-    std::sort(contactIndices.begin(), contactIndices.end(), [&nodes](int a, int b) {
-        std::string an = displayNameFor(nodes[a]);
-        std::string bn = displayNameFor(nodes[b]);
-        if (an == bn) return nodes[a].hash.toHex() < nodes[b].hash.toHex();
-        return an < bn;
-    });
-    int count = (int)contactIndices.size();
-    _lastContactCount = count;
-    _avatarBuffers.reserve(count);
+    int count = (int)contacts.size();
 
     // The list stays visible with zero contacts so the share row above them can be reached.
     lv_obj_clear_flag(_list, LV_OBJ_FLAG_HIDDEN);
@@ -212,9 +235,11 @@ void LvContactsScreen::rebuildList() {
     unsigned long now = millis();
 
     for (int i = 0; i < count; i++) {
-        int nodeIdx = contactIndices[i];
-        const auto& node = nodes[nodeIdx];
-        _contactHexes.push_back(node.hash.toHex());
+        const auto& contact = contacts[i];
+        const auto& node = nodes[contact.node];
+        _contactHexes.push_back(contact.hex);
+        _contactNames.push_back(contact.name);
+        _contactNodes.push_back(contact.node);
         unsigned long age = nodeAgeMs(node, now);
 
         lv_obj_t* row = lv_obj_create(_list);
@@ -242,21 +267,17 @@ void LvContactsScreen::rebuildList() {
             lv_obj_scroll_to_view(lv_event_get_target(e), LV_ANIM_ON);
         }, LV_EVENT_FOCUSED, nullptr);
 
-        std::string hashHex = node.hash.toHex();
-        if (hashHex == focusedHex) restoredFocus = row;
-        _avatarBuffers.emplace_back(LxmFaceAvatar::bufferSize(kContactAvatar));
-        auto avatar = LxmFaceAvatar::create(row, 8, 3, kContactAvatar,
-                                            _avatarBuffers.back().data(),
-                                            Theme::PRIMARY_SUBTLE, Theme::BORDER);
-        LxmFaceAvatar::render(avatar.canvas, String(hashHex.c_str()));
+        if (contact.hex == focusedHex) restoredFocus = row;
+        auto avatar = LxmFaceAvatar::createOwned(row, 8, 3, kContactAvatar,
+                                                 Theme::PRIMARY_SUBTLE, Theme::BORDER);
+        if (avatar.canvas) LxmFaceAvatar::render(avatar.canvas, String(contact.hex.c_str()));
 
         lv_obj_t* nameLbl = lv_label_create(row);
         lv_obj_set_style_text_font(nameLbl, &lv_font_rsdeck_14, 0);
         lv_obj_set_style_text_color(nameLbl, lv_color_hex(Theme::ACCENT), 0);
         lv_label_set_long_mode(nameLbl, LV_LABEL_LONG_CLIP);
         lv_obj_set_width(nameLbl, Theme::CONTENT_W - kContactTextX - 72);
-        std::string name = displayNameFor(node);
-        lv_label_set_text(nameLbl, name.c_str());
+        lv_label_set_text(nameLbl, contact.name.c_str());
         lv_obj_set_pos(nameLbl, kContactTextX, 2);
 
         lv_obj_t* metaLbl = lv_label_create(row);
@@ -268,6 +289,7 @@ void LvContactsScreen::rebuildList() {
         std::string meta = contactMetaFor(age);
         lv_label_set_text(metaLbl, meta.c_str());
         lv_obj_set_pos(metaLbl, Theme::CONTENT_W - 72, 5);
+        _ageLabels.push_back(metaLbl);
 
         lv_obj_t* idLbl = lv_label_create(row);
         lv_obj_set_style_text_font(idLbl, &lv_font_rsdeck_10, 0);

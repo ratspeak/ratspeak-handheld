@@ -13,6 +13,7 @@ public:
     using NodeSelectedCallback = std::function<void(const std::string& peerHex)>;
 
     void createUI(lv_obj_t* parent) override;
+    void destroyUI() override;
     void refreshUI() override;
     void onEnter() override;
     bool handleKey(const KeyEvent& event) override;
@@ -26,8 +27,12 @@ public:
     const char* title() const override { return "Contacts"; }
 
 private:
+    struct Contact { std::string name, hex; int node; };
     handheld::ServiceClient* _service = nullptr;
+    std::vector<Contact> sortedContacts() const;
     void rebuildList();
+    void rebuildList(const std::vector<Contact>& contacts);
+    void updateAges(unsigned long now);
 
     handheld::NodeView* _am = nullptr;
     class UIManager* _ui = nullptr;
@@ -38,11 +43,12 @@ private:
     // Armed delete target + row snapshot are hash-addressed: node indices go
     // stale when the announce table compacts while the confirm toast is open.
     std::string _deleteHex;
-    int _lastContactCount = -1;
-    unsigned long _lastRebuild = 0;
-    static constexpr unsigned long REBUILD_INTERVAL_MS = 30000;
-    std::vector<std::string> _contactHexes;
-    std::vector<std::vector<uint8_t>> _avatarBuffers;
+    uint32_t _nodeRevision = 0;
+    unsigned long _lastAgeRefresh = 0;
+    static constexpr unsigned long AGE_REFRESH_MS = 30000;
+    std::vector<std::string> _contactHexes, _contactNames;
+    std::vector<int> _contactNodes;
+    std::vector<lv_obj_t*> _ageLabels;
 
     lv_obj_t* _list = nullptr;
     lv_obj_t* _emptyState = nullptr;
