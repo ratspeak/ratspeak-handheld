@@ -82,6 +82,7 @@ private:
         std::string nameText;
         std::string hex;
         size_t index = 0;
+        const DiscoveredNode* node = nullptr;
     };
     std::array<Row, RowPoolSize> _rows;
     lv_obj_t* _caption = nullptr;
@@ -94,6 +95,8 @@ private:
     void focusSelection();
     void scrollToSelection();
     unsigned long _lastRebuild = 0;
+    uint32_t _syncedRevision = 0, _rowsRevision = 0;
+    bool _synced = false;
 
     lv_obj_t* _list = nullptr;
     lv_obj_t* _emptyState = nullptr;

@@ -2,6 +2,7 @@
 #include "Theme.h"
 #include "LvTheme.h"
 #include "LvInput.h"
+#include "LvSetIfChanged.h"
 #include <cstring>
 #include "UIManager.h"
 #include "config/UserConfig.h"
@@ -12,9 +13,6 @@
 
 namespace {
 
-void setText(lv_obj_t* label, const char* text) {
-    if (strcmp(lv_label_get_text(label), text)) lv_label_set_text(label, text);
-}
 unsigned long nodeAgeMs(const DiscoveredNode& node, unsigned long now) {
     if (node.lastSeen == 0 || now < node.lastSeen) return ULONG_MAX;
     return now - node.lastSeen;
@@ -307,12 +305,12 @@ void LvNodesScreen::destroyUI() {
     _nicknameBox = nullptr; _nicknameLbl = nullptr; _nicknameHint = nullptr;
     _list = nullptr; _emptyState = nullptr; _caption = nullptr;
     _extent = nullptr; _pressedRow = nullptr; _pressedHex.clear();
-    _rows = {}; _peers.reset();
+    _rows = {}; _peers.reset(); _synced = false;
     LvScreen::destroyUI();
 }
 
 void LvNodesScreen::onEnter() {
-    _peers.reset();
+    _peers.reset(); _synced = false;
     _peers.configure(RowHeight, ViewportHeight);
     _pressedRow = nullptr; _pressedHex.clear();
 #if HAS_TOUCH
@@ -351,38 +349,42 @@ void LvNodesScreen::refreshUI() {
 void LvNodesScreen::rebuildList() {
     if (!_am || !_list || interactionBusy()) return;
     _lastRebuild = millis();
-    _peers.sync(_am->nodes());
+    // An unchanged publication would sync to the same order; skip its ~256 hex strings.
+    if (!_synced || _syncedRevision != _am->revision()) {
+        _peers.sync(_am->nodes());
+        _synced = true; _syncedRevision = _am->revision();
+    }
     _bindingRows = true;
-    // Hide old positions before reducing the extent, or old pooled rows can
-    // temporarily keep LVGL's scroll range larger than the directory.
-    for (auto& row : _rows) lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+    // Hide rows past the new end before reducing the extent, or old pooled rows
+    // can temporarily keep LVGL's scroll range larger than the directory.
+    for (auto& row : _rows)
+        if (row.index >= _peers.total() || row.box == _pressedRow) LvSet::hidden(row.box, true);
     lv_obj_set_pos(_extent, 0, std::max(0, int(_peers.total()) * RowHeight - 1));
     lv_obj_update_layout(_list);
     lv_obj_scroll_to_y(_list, _peers.scrollY(), LV_ANIM_OFF);
     _bindingRows = false;
     char caption[32];
     snprintf(caption, sizeof(caption), "%u peers", unsigned(_peers.total()));
-    setText(_caption, caption);
-    if (_peers.total()) {
-        lv_obj_add_flag(_emptyState, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(_list, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_clear_flag(_emptyState, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(_list, LV_OBJ_FLAG_HIDDEN);
-    }
+    LvSet::text(_caption, caption);
+    LvSet::hidden(_emptyState, _peers.total() != 0);
+    LvSet::hidden(_list, _peers.total() == 0);
     bindRows();
 }
 
 void LvNodesScreen::bindRows() {
     if (_bindingRows || !_list || !_am) return;
     _bindingRows = true;
+    // NodeView can publish between sync and a scroll event. Never use an
+    // earlier vector index or node pointer once its revision has moved.
+    const bool resolve = _rowsRevision != _am->revision();
+    _rowsRevision = _am->revision();
     const size_t begin = _peers.visibleBegin(1), end = _peers.visibleEnd(1);
     // Keep matching slots in place, including the one whose press is pending.
     for (auto& row : _rows) {
         const bool keep = row.index >= begin && row.index < end && row.hex == _peers.hash(row.index);
         if (!keep && row.box != _pressedRow) {
             lv_group_remove_obj(row.box);
-            lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+            LvSet::hidden(row.box, true);
             row.hex.clear();
         }
     }
@@ -392,17 +394,19 @@ void LvNodesScreen::bindRows() {
         if (!bound) for (auto& row : _rows) if (row.hex.empty() && row.box != _pressedRow) { bound = &row; break; }
         if (!bound) continue; // Pool includes a spare for a pinned pointer row.
         auto& row = *bound;
-        row.index = index; row.hex = _peers.hash(index);
-        lv_obj_set_pos(row.box, 0, int(index) * RowHeight);
-        lv_obj_clear_flag(row.box, LV_OBJ_FLAG_HIDDEN);
-        const auto* node = _am->findNodeByHex(row.hex);
-        // NodeView can publish between sync and a scroll event. Never use an
-        // earlier vector index here, even while membership is deferred.
+        const bool fresh = row.index != index || row.hex != _peers.hash(index);
+        if (fresh) {
+            row.index = index; row.hex = _peers.hash(index);
+            lv_obj_set_pos(row.box, 0, int(index) * RowHeight);
+            LvSet::text(row.id, ("ID: " + row.hex).c_str());
+        }
+        LvSet::hidden(row.box, false);
+        if (fresh || resolve) row.node = _am->findNodeByHex(row.hex);
+        const auto* node = row.node;
         const auto name = node ? displayNameFor(*node) : row.hex.substr(0, 12);
         if (row.nameText != name) { row.nameText = name; lv_label_set_text(row.name, name.c_str()); }
-        lv_obj_set_style_text_color(row.name, lv_color_hex(node && node->saved ? Theme::ACCENT : Theme::PRIMARY), 0);
-        setText(row.meta, node ? peerMetaFor(*node, nodeAgeMs(*node, millis()), _cfg && _cfg->settings().devMode).c_str() : "unavailable");
-        setText(row.id, ("ID: " + row.hex).c_str());
+        LvSet::textColor(row.name, node && node->saved ? Theme::ACCENT : Theme::PRIMARY);
+        LvSet::text(row.meta, node ? peerMetaFor(*node, nodeAgeMs(*node, millis()), _cfg && _cfg->settings().devMode).c_str() : "unavailable");
     }
     focusSelection();
     _bindingRows = false;
@@ -416,6 +420,14 @@ void LvNodesScreen::focusSelection() {
         else { lv_group_remove_obj(row.box); lv_obj_clear_state(row.box, LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY); }
     }
     if (selected) {
+#if HAS_TOUCH
+        const bool ring = _focusActive && !LvInput::focusSuppressed();
+#else
+        const bool ring = !LvInput::focusSuppressed();
+#endif
+        // Re-adding the focused row removes, refocuses and redraws it on every bind.
+        if (lv_group_get_focused(LvInput::group()) == selected &&
+            lv_obj_has_state(selected, LV_STATE_FOCUSED) == ring) return;
         lv_group_add_obj(LvInput::group(), selected);
         LvInput::focusObj(selected);
 #if HAS_TOUCH
