@@ -203,6 +203,9 @@ void DeviceService::poll() {
         }
     }
     pollMaintenance();
+    // A pass polls up to three times around UI commands; report liveness after each poll so
+    // the UI's 5 s stall check catches a hung step, not a busy pass.
+    if (millis() - _lastStatus >= 250) refreshStatus();
 }
 
 void DeviceService::finishSettings(uint8_t slot) {
