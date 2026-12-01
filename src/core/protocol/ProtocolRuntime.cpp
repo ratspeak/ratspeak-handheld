@@ -442,8 +442,10 @@ void ProtocolRuntime::loop() {
     // TX is asynchronous. Do not hold the owner in flash while the modem
     // finishes into standby and a remote peer immediately returns a proof.
     if (!pollRadioBeforeBlockingWork()) return;
-    _ratchets.flushPeers(_ctx, millis(), false);
-    _keymap.loop(_clock.nowMs());
+    // One periodic transport save per pass: each takes 1-2.5 s of flash, and the UI reads a
+    // pass over 5 s as a stalled service.
+    if (_ratchets.peersDue(millis())) _ratchets.flushPeers(_ctx, millis(), false);
+    else _keymap.loop(_clock.nowMs());
     persistDestinationStamps(_clock.nowMs());
     if (_enginesUp && _voiceEnabled && !_maintenanceRadio && _clock.nowMs() >= _nextVoiceAnnounce) {
         uint8_t raw[200], seed[5];size_t length=0;RustEntropy::fill(seed,sizeof seed);

@@ -43,6 +43,12 @@ public:
 
     // Persist the peer table if dirty. Throttled unless `force` (shutdown / persistData).
     bool flushPeers(rs_handheld_rns_t* ctx, uint32_t nowMs, bool force);
+    // Whether an unforced flushPeers would write now.
+    bool peersDue(uint32_t nowMs) const {
+        return (_flags & PEERS_DIRTY) && _flash &&
+               !(_flags & static_cast<uint8_t>(PreparedKind::Peers)) &&
+               static_cast<uint32_t>(nowMs - _lastPeerSaveMs) >= PEER_SAVE_INTERVAL_MS;
+    }
 
     bool ringReady() const { return (_flags & HAVE_PUB) != 0; }
 

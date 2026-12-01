@@ -196,7 +196,8 @@ bool RustKeyMap::flush(uint64_t nowMs, bool force) try {
         _lastSaveMs = nowMs; // Failed I/O does not rewrite every owner poll.
         ok = persist(scratch.data(), scratch.capacity());
     }
-    if (costsDue && !_dirty) {
+    // A periodic flush writes one file; costs follow on a later pass.
+    if (costsDue && !_dirty && (force || !keysDue)) {
         _lastCostSaveMs = nowMs; // Failed optional writes do not hammer flash every poll.
         ok = persistCosts(scratch.data(), scratch.capacity()) && ok;
     }
