@@ -20,6 +20,7 @@ static lv_style_t s_textarea;
 static lv_style_t s_list;
 static lv_style_t s_listBtn;
 static lv_style_t s_listBtnFocused;
+static lv_style_t s_listBtnPressed;
 static lv_style_t s_dropdown;
 static lv_style_t s_slider;
 
@@ -78,6 +79,8 @@ static void applyColors() {
     lv_style_set_bg_color(&s_listBtnFocused, lv_color_hex(Theme::BG_HOVER));
     lv_style_set_text_color(&s_listBtnFocused, lv_color_hex(Theme::TEXT_PRIMARY));
     lv_style_set_border_color(&s_listBtnFocused, lv_color_hex(Theme::PRIMARY));
+
+    lv_style_set_bg_color(&s_listBtnPressed, lv_color_hex(Theme::BG_HOVER));
 
     lv_style_set_bg_color(&s_dropdown, lv_color_hex(Theme::BG_ELEVATED));
     lv_style_set_border_color(&s_dropdown, lv_color_hex(Theme::BORDER));
@@ -204,6 +207,10 @@ void init(lv_disp_t* disp) {
     lv_style_set_border_width(&s_listBtnFocused, 3);
     lv_style_set_border_side(&s_listBtnFocused, LV_BORDER_SIDE_LEFT);
 
+    // Touch press feedback: the focused background only, so no relayout and no focus bar.
+    lv_style_init(&s_listBtnPressed);
+    lv_style_set_bg_opa(&s_listBtnPressed, LV_OPA_COVER);
+
     // Dropdown
     lv_style_init(&s_dropdown);
     lv_style_set_bg_opa(&s_dropdown, LV_OPA_COVER);
@@ -322,6 +329,7 @@ lv_style_t* styleTextarea()         { return &s_textarea; }
 lv_style_t* styleList()             { return &s_list; }
 lv_style_t* styleListBtn()          { return &s_listBtn; }
 lv_style_t* styleListBtnFocused()   { return &s_listBtnFocused; }
+lv_style_t* styleListBtnPressed()   { return &s_listBtnPressed; }
 lv_style_t* styleDropdown()         { return &s_dropdown; }
 lv_style_t* styleSlider()           { return &s_slider; }
 

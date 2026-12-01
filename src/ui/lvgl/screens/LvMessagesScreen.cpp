@@ -245,6 +245,7 @@ void LvMessagesScreen::bindRows() {
         lv_obj_set_size(row,Theme::CONTENT_W,RowHeight);
         lv_obj_add_style(row,LvTheme::styleListBtn(),0);
         lv_obj_add_style(row,LvTheme::styleListBtnFocused(),LV_STATE_FOCUSED);
+        lv_obj_add_style(row,LvTheme::styleListBtnPressed(),LV_STATE_PRESSED);
         lv_obj_set_style_pad_all(row,0,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_bg_color(row,lv_color_hex(value.unreadCount?Theme::PRIMARY_SUBTLE:Theme::BG),0);
         lv_obj_set_user_data(row,reinterpret_cast<void*>(i));

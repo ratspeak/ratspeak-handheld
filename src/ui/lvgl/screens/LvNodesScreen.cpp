@@ -138,6 +138,7 @@ void LvNodesScreen::createUI(lv_obj_t* parent) {
         lv_obj_set_size(row.box, Theme::CONTENT_W, RowHeight);
         lv_obj_add_style(row.box, LvTheme::styleListBtn(), 0);
         lv_obj_add_style(row.box, LvTheme::styleListBtnFocused(), LV_STATE_FOCUSED);
+        lv_obj_add_style(row.box, LvTheme::styleListBtnPressed(), LV_STATE_PRESSED);
         lv_obj_set_style_border_side(row.box, LV_BORDER_SIDE_BOTTOM, 0);
         lv_obj_set_style_border_width(row.box, 1, 0);
         lv_obj_set_style_border_color(row.box, lv_color_hex(Theme::BORDER), 0);

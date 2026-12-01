@@ -25,6 +25,7 @@ lv_style_t* styleTextarea();
 lv_style_t* styleList();
 lv_style_t* styleListBtn();
 lv_style_t* styleListBtnFocused();
+lv_style_t* styleListBtnPressed();
 lv_style_t* styleDropdown();
 lv_style_t* styleSlider();
 

@@ -198,6 +198,7 @@ void LvContactsScreen::rebuildList(const std::vector<Contact>& contacts) {
         lv_obj_t* shareRow = lv_obj_create(_list);
         lv_obj_add_style(shareRow, LvTheme::styleListBtn(), 0);
         lv_obj_add_style(shareRow, LvTheme::styleListBtnFocused(), LV_STATE_FOCUSED);
+        lv_obj_add_style(shareRow, LvTheme::styleListBtnPressed(), LV_STATE_PRESSED);
         lv_obj_set_size(shareRow, Theme::CONTENT_W, 28);
         lv_obj_set_style_pad_all(shareRow, 0, 0);
         lv_obj_set_style_bg_opa(shareRow, LV_OPA_COVER, 0);
@@ -246,6 +247,7 @@ void LvContactsScreen::rebuildList(const std::vector<Contact>& contacts) {
         lv_obj_set_size(row, Theme::CONTENT_W, kContactRowH);
         lv_obj_add_style(row, LvTheme::styleListBtn(), 0);
         lv_obj_add_style(row, LvTheme::styleListBtnFocused(), LV_STATE_FOCUSED);
+        lv_obj_add_style(row, LvTheme::styleListBtnPressed(), LV_STATE_PRESSED);
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_BOTTOM, 0);
         lv_obj_set_style_border_width(row, 1, 0);
         lv_obj_set_style_border_color(row, lv_color_hex(Theme::BORDER), 0);

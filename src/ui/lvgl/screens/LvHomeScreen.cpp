@@ -158,6 +158,7 @@ void makeFocusable(lv_obj_t* obj) {
 void makeClickable(lv_obj_t* obj, void (*cb)(lv_event_t*), void* userData) {
     if (!obj) return;
     lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_style(obj, LvTheme::styleListBtnPressed(), LV_STATE_PRESSED);
     makeFocusable(obj);
     lv_obj_add_event_cb(obj, cb, LV_EVENT_CLICKED, userData);
 }
