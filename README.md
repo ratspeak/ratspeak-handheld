@@ -35,12 +35,12 @@ rsLXMFLite, with device support built around the same messaging services.
 An SD card is optional for normal messaging. Downloads are available for all
 four devices.
 
-The current release is **v2.3.5 beta**. If something isn't working, open an issue
+The current release is **v2.3.6 beta**. If something isn't working, open an issue
 with your device, firmware version, and the steps to reproduce it.
 
 ## Install
 
-Download the `.bin` for your device from [v2.3.5](https://github.com/ratspeak/ratspeak-handheld/releases/tag/v2.3.5):
+Download the `.bin` for your device from [v2.3.6](https://github.com/ratspeak/ratspeak-handheld/releases/tag/v2.3.6):
 
 - **Full** — Standalone and RNode, with a launcher to choose between them at startup.
 - **Standalone** — the on-device messenger, using LoRa or WiFi.
@@ -149,18 +149,18 @@ policy even if settings change. Turning propagation OFF pauses pending relay
 work. Downloaded messages are saved locally before the node is asked to delete
 them.
 
-Handheld memory and work limits apply. Stamp costs above 20 are refused, and a
-stamp job stops after 30 seconds. An inbox reply that exceeds the supported
+Handheld memory and work limits apply. Message and propagation stamp costs above
+20 are refused. An inbox reply that exceeds the supported
 Resource size or uses compression reports **REPLY UNSUPPORTED** and leaves
 messages on the node.
 
 ## Build From Source
 
-To build v2.3.5 on Linux or macOS, install Git, Make, Python 3.12 and Arduino CLI
+To build v2.3.6 on Linux or macOS, install Git, Make, Python 3.12 and Arduino CLI
 1.4.1, then:
 
 ```bash
-git clone --branch v2.3.5 https://github.com/ratspeak/ratspeak-handheld
+git clone --branch v2.3.6 https://github.com/ratspeak/ratspeak-handheld
 cd ratspeak-handheld
 python3 -m venv .venv
 . .venv/bin/activate
