@@ -83,9 +83,12 @@ void factoryResetRecovery(FlashStore& flash, SDStore& sd, Keyboard& keyboard,
                     keyboard.discardPending();
                     display.fillScreen(0x0000); line(53, "Erasing. Keep power connected.");
                     const auto result = performFactoryReset(flash, sd, !scopeKnown);
-                    detail = result.detail(); confirm = false; paint = true;
+                    detail = result.detail(); paint = true;
                     Serial.printf("[RESET] %s\n", detail);
                     if (result.ok()) { display.fillScreen(0x0000); line(53, detail); restart(); }
+                    // else: stay on the confirm screen -- a failure now shows its detail line
+                    // right there instead of silently falling back to the review screen, which
+                    // looked identical to "nothing happened".
                 }
             }
         }
@@ -103,9 +106,10 @@ void factoryResetRecovery(FlashStore& flash, SDStore& sd, Keyboard& keyboard,
                         if (topHalf) {
                             display.fillScreen(0x0000); line(53, "Erasing. Keep power connected.");
                             const auto result = performFactoryReset(flash, sd, !scopeKnown);
-                            detail = result.detail(); confirm = false; paint = true;
+                            detail = result.detail(); paint = true;
                             Serial.printf("[RESET] %s\n", detail);
                             if (result.ok()) { display.fillScreen(0x0000); line(53, detail); restart(); }
+                            // else: stay on the confirm screen, same reasoning as the keyboard path above.
                         } else {
                             confirm = false; paint = true;
                         }
