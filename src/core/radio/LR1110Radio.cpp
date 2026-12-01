@@ -25,6 +25,9 @@ bool LR1110Radio::begin(uint32_t frequency) {
     if (!checked(_chip.configureM9Switch(), "RF switch") ||
         !checked(_chip.setRegulatorDCDC(), "regulator") ||
         !checked(_chip.forceLDRO(lowDataRateEnabled()), "LDRO")) return false;
+    // Boosted RX gain, as the SX1262 boards run; a chip that refuses it still receives.
+    if (const int16_t boost = _chip.setRxBoostedGainMode(true); boost != RADIOLIB_ERR_NONE)
+        Serial.printf("[LR1110] RX boosted gain unavailable: %d\n", boost);
     if (!checked(_chip.setCRC(2), "CRC") || !checked(_chip.explicitHeader(), "header") ||
         !checked(_chip.invertIQ(false), "IQ")) return false;
     _frequency = frequency; _invertIq = false; _lastError = 0;
@@ -127,7 +130,8 @@ void LR1110Radio::sleep() {
     // errata; do not enable it merely because the UI disables the radio.
     standby();
 }
-int LR1110Radio::currentRssi() { return _online ? int(_chip.getRSSI(false)) : -127; }
+// Instantaneous RSSI only: RadioLib's default getRSSI(false) restarts RX and leaves the chip in standby, deaf.
+int LR1110Radio::currentRssi() { return (_online && !_tx) ? int(_chip.getRSSI(false, true)) : -127; }
 uint8_t LR1110Radio::getStatus() {
     uint8_t result = 0;
     if (_online) checked(_chip.readStatus(&result), "status");
