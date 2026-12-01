@@ -4,6 +4,7 @@
 #include "LvTheme.h"
 #include "ClockText.h"
 #include "LvInput.h"
+#include "LvSetIfChanged.h"
 #include "PageNavigation.h"
 #include "LxmFaceAvatar.h"
 #include "fonts/fonts.h"
@@ -136,6 +137,7 @@ void LvMessagesScreen::createUI(lv_obj_t* parent) {
     _empty=label(parent,&lv_font_rsdeck_14,Theme::TEXT_SECONDARY,12,55,Theme::CONTENT_W-24);
     lv_obj_set_style_text_align(_empty,LV_TEXT_ALIGN_CENTER,0);
     _emptyState=createEmptyState(parent);
+    lv_obj_align(_emptyState,LV_ALIGN_TOP_MID,0,FamilyHeight+(Theme::CONTENT_H-FamilyHeight-NavigationSpace-94)/2);
     _update=lv_btn_create(parent);
     lv_obj_set_pos(_update,(Theme::CONTENT_W-112)/2,Theme::CONTENT_H-NavigationHeight-3);lv_obj_set_size(_update,112,NavigationHeight);
     lv_obj_add_style(_update,LvTheme::styleListBtn(),0);
@@ -356,22 +358,20 @@ void LvMessagesScreen::updateCaptions() {
     const auto* window=_service?&_service->conversationWindow():nullptr;
     const bool emptyReady=window && _active && !_rowCount && window->state()==Window::State::Ready &&
         !window->loading() && window->statusReady();
-    if (emptyReady) lv_obj_clear_flag(_emptyState,LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(_emptyState,LV_OBJ_FLAG_HIDDEN);
+    LvSet::hidden(_emptyState,!emptyReady);
     if (!_rowCount && !emptyReady) {
         const char* empty=!window || !_active?"":
             window->state()==Window::State::Retrying || window->state()==Window::State::Exhausted?"Unable to read conversations":
             window->loading() || !window->statusReady()?"Loading conversations...":"No conversations";
-        lv_label_set_text(_empty,empty);lv_obj_clear_flag(_empty,LV_OBJ_FLAG_HIDDEN);
-    } else lv_obj_add_flag(_empty,LV_OBJ_FLAG_HIDDEN);
+        LvSet::text(_empty,empty);LvSet::hidden(_empty,false);
+    } else LvSet::hidden(_empty,true);
     bool retry=_nameFailed || (window && window->statusRefreshDelayed());
     if (window && bound()) for (size_t i=0;i<window->count();++i)
         retry|=bool(window->row(i)->flags&Row::Unavailable);
     const bool update=window && _active && window->state()!=Window::State::Exhausted &&
         (retry || !window->freshnessAvailable());
-    lv_label_set_text_static(lv_obj_get_child(_update,0),retry?"Retry":"Check updates");
-    if (update) lv_obj_clear_flag(_update,LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(_update,LV_OBJ_FLAG_HIDDEN);
+    LvSet::textStatic(lv_obj_get_child(_update,0),retry?"Retry":"Check updates");
+    LvSet::hidden(_update,!update);
     for (size_t i=0;i<4;++i) {
         const bool enabled=window && _active && !window->pageLoading() && (i<2?window->canPrevious():window->canNext());
         const bool changed=bool(lv_obj_has_state(_navigation[i],LV_STATE_DISABLED))==enabled;
@@ -390,7 +390,6 @@ void LvMessagesScreen::updateCaptions() {
     const int top=FamilyHeight;
     _binding=true;
     const int height=Theme::CONTENT_H-top-NavigationSpace;
-    lv_obj_align(_emptyState,LV_ALIGN_TOP_MID,0,top+(height-94)/2);
     if (lv_obj_get_y(_list)!=top || lv_obj_get_height(_list)!=height) {
         lv_obj_set_y(_list,top);lv_obj_set_height(_list,height);lv_obj_update_layout(_list);
     }

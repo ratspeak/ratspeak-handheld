@@ -2,6 +2,7 @@
 #include "Theme.h"
 #include "LvTheme.h"
 #include "LvInput.h"
+#include "LvSetIfChanged.h"
 #include "LxmFaceAvatar.h"
 #include "config/UserConfig.h"
 #include "util/DisplayName.h"
@@ -106,8 +107,8 @@ lv_obj_t* makeStat(lv_obj_t* parent, lv_coord_t x, const char* title,
 
 void setPanelTone(lv_obj_t* obj, uint32_t bg, uint32_t border) {
     if (!obj) return;
-    lv_obj_set_style_bg_color(obj, lv_color_hex(bg), 0);
-    lv_obj_set_style_border_color(obj, lv_color_hex(border), 0);
+    LvSet::bgColor(obj, bg);
+    LvSet::borderColor(obj, border);
 }
 
 void setChipState(lv_obj_t* chip, lv_obj_t* label, const char* text, bool active,
@@ -127,8 +128,8 @@ void setChipState(lv_obj_t* chip, lv_obj_t* label, const char* text, bool active
 
     setPanelTone(chip, bg, border);
     if (label) {
-        lv_label_set_text(label, text);
-        lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+        LvSet::text(label, text);
+        LvSet::textColor(label, color);
     }
 }
 
@@ -302,18 +303,12 @@ void LvHomeScreen::createUI(lv_obj_t* parent) {
         auto* self = (LvHomeScreen*)lv_event_get_user_data(e);
         if (self->_announceCb) self->_announceCb();
     }, LV_EVENT_CLICKED, this);
-
-    _lastRefreshMs = 0;
-    _lastUptime = ULONG_MAX;
-    _lastHeap = UINT32_MAX;
-    refreshUI();
 }
 
 void LvHomeScreen::onEnter() {
     _lastRefreshMs = 0;
     _lastUptime = ULONG_MAX;
     _lastHeap = UINT32_MAX;
-    _avatarSeed = "";
 #if !HAS_TOUCH
     // Logical focus on the action button; the ring only paints once the user
     // enters the screen (navbar-mode suppression lifts in main.cpp)
@@ -340,7 +335,7 @@ void LvHomeScreen::refreshUI() {
     const String displayName = handheld::deviceDisplayName(
         _cfg ? _cfg->settings().displayName.c_str() : nullptr,
         destination.c_str(), DEVICE_NAME, fallback);
-    lv_label_set_text(_lblName, displayName.c_str());
+    LvSet::text(_lblName, displayName.c_str());
 
     String avatarSeed = displayName;
 
@@ -349,14 +344,17 @@ void LvHomeScreen::refreshUI() {
         if (!dh.isEmpty() && dh != "unknown") avatarSeed = dh;
         // Narrow panel: truncate; wide panel shows the full 32-hex LXMF addr
         if (!kWide && dh.length() > 12) dh = dh.substring(0, 12);
-        lv_label_set_text_fmt(_lblId, "LXMF %s", dh.c_str());
+        char text[48];
+        snprintf(text, sizeof(text), "LXMF %s", dh.c_str());
+        LvSet::text(_lblId, text);
 
         String ih = _backend->identityHash();
         if (ih.length() > 14) ih = ih.substring(0, 14);
-        lv_label_set_text_fmt(_lblIdentity, "ID %s", ih.c_str());
+        snprintf(text, sizeof(text), "ID %s", ih.c_str());
+        LvSet::text(_lblIdentity, text);
     } else {
-        lv_label_set_text(_lblId, "LXMF ----");
-        lv_label_set_text(_lblIdentity, "ID ----");
+        LvSet::text(_lblId, "LXMF ----");
+        LvSet::text(_lblIdentity, "ID ----");
     }
     renderAvatar(avatarSeed);
 
@@ -383,16 +381,16 @@ void LvHomeScreen::refreshUI() {
                  wifiEnabled && wifiRuntimeActive, wifiEnabled != wifiRuntimeActive);
 
     if (reachable) {
-        lv_label_set_text(_lblStatus, "ONLINE");
-        lv_obj_set_style_text_color(_lblStatus, lv_color_hex(Theme::SUCCESS), 0);
+        LvSet::text(_lblStatus, "ONLINE");
+        LvSet::textColor(_lblStatus, Theme::SUCCESS);
         setPanelTone(_identityPanel, Theme::BG_ELEVATED, Theme::PRIMARY);
     } else if (wifiUp || transportActive) {
-        lv_label_set_text(_lblStatus, wifiUp ? "WIFI ONLY" : "ROUTING");
-        lv_obj_set_style_text_color(_lblStatus, lv_color_hex(Theme::WARNING_CLR), 0);
+        LvSet::text(_lblStatus, wifiUp ? "WIFI ONLY" : "ROUTING");
+        LvSet::textColor(_lblStatus, Theme::WARNING_CLR);
         setPanelTone(_identityPanel, Theme::BG_ELEVATED, Theme::WARNING_CLR);
     } else {
-        lv_label_set_text(_lblStatus, "OFFLINE");
-        lv_obj_set_style_text_color(_lblStatus, lv_color_hex(Theme::ERROR_CLR), 0);
+        LvSet::text(_lblStatus, "OFFLINE");
+        LvSet::textColor(_lblStatus, Theme::ERROR_CLR);
         setPanelTone(_identityPanel, Theme::BG_ELEVATED, Theme::BORDER);
     }
 
@@ -400,16 +398,16 @@ void LvHomeScreen::refreshUI() {
     if (_am) {
         online = _am->nodeCount();
     }
-    lv_label_set_text_fmt(_lblNodes, "%d", online);
-    lv_obj_set_style_text_color(_lblNodes, lv_color_hex(
-        online > 0 ? Theme::ACCENT : Theme::TEXT_SECONDARY), 0);
+    char count[12];
+    snprintf(count, sizeof(count), "%d", online);
+    LvSet::text(_lblNodes, count);
+    LvSet::textColor(_lblNodes, online > 0 ? Theme::ACCENT : Theme::TEXT_SECONDARY);
     setPanelTone(_statNodes, online > 0 ? Theme::PRIMARY_SUBTLE : Theme::BG_ELEVATED,
                  online > 0 ? Theme::PRIMARY : Theme::BORDER);
 
     bool audioOn = !_cfg || _cfg->settings().audioEnabled;
-    lv_label_set_text(_lblPaths, audioOn ? "ON" : "OFF");
-    lv_obj_set_style_text_color(_lblPaths, lv_color_hex(
-        audioOn ? Theme::SUCCESS : Theme::TEXT_MUTED), 0);
+    LvSet::text(_lblPaths, audioOn ? "ON" : "OFF");
+    LvSet::textColor(_lblPaths, audioOn ? Theme::SUCCESS : Theme::TEXT_MUTED);
     setPanelTone(_statPaths, audioOn ? Theme::PRIMARY_SUBTLE : Theme::BG_ELEVATED,
                  audioOn ? Theme::PRIMARY : Theme::BORDER);
 
@@ -418,38 +416,44 @@ void LvHomeScreen::refreshUI() {
 #else
     bool gpsOn = false;
 #endif
-    lv_label_set_text(_lblLinks, gpsOn ? "ON" : "OFF");
-    lv_obj_set_style_text_color(_lblLinks, lv_color_hex(
-        gpsOn ? Theme::SUCCESS : Theme::TEXT_MUTED), 0);
+    LvSet::text(_lblLinks, gpsOn ? "ON" : "OFF");
+    LvSet::textColor(_lblLinks, gpsOn ? Theme::SUCCESS : Theme::TEXT_MUTED);
     setPanelTone(_statLinks, gpsOn ? Theme::PRIMARY_SUBTLE : Theme::BG_ELEVATED,
                  gpsOn ? Theme::PRIMARY : Theme::BORDER);
 
+    const char* summary;
+    uint32_t summaryColor;
+    char peers[32];
     if (!_backend) {
-        lv_label_set_text(_lblSummary, "Identity unavailable");
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::WARNING_CLR), 0);
+        summary = "Identity unavailable";
+        summaryColor = Theme::WARNING_CLR;
     } else if (!reachable && transportActive) {
-        lv_label_set_text(_lblSummary, "Transport active, no link");
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::WARNING_CLR), 0);
+        summary = "Transport active, no link";
+        summaryColor = Theme::WARNING_CLR;
     } else if (!reachable) {
-        lv_label_set_text(_lblSummary, "No active transport");
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::ERROR_CLR), 0);
+        summary = "No active transport";
+        summaryColor = Theme::ERROR_CLR;
     } else if (online == 0) {
-        lv_label_set_text(_lblSummary, "Listening for peers");
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::TEXT_SECONDARY), 0);
+        summary = "Listening for peers";
+        summaryColor = Theme::TEXT_SECONDARY;
     } else if (online == 1) {
-        lv_label_set_text(_lblSummary, "1 peer heard in 30m");
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::ACCENT), 0);
+        summary = "1 peer heard in 30m";
+        summaryColor = Theme::ACCENT;
     } else {
-        lv_label_set_text_fmt(_lblSummary, "%d peers heard in 30m", online);
-        lv_obj_set_style_text_color(_lblSummary, lv_color_hex(Theme::ACCENT), 0);
+        snprintf(peers, sizeof(peers), "%d peers heard in 30m", online);
+        summary = peers;
+        summaryColor = Theme::ACCENT;
     }
+    LvSet::text(_lblSummary, summary);
+    LvSet::textColor(_lblSummary, summaryColor);
 
     if (_backend && _backend->lastAnnounceTime() > 0) {
-        char age[16];
+        char age[16], text[32];
         formatAge(now - _backend->lastAnnounceTime(), age, sizeof(age));
-        lv_label_set_text_fmt(_lblLastAnnounce, "Announced: %s", age);
+        snprintf(text, sizeof(text), "Announced: %s", age);
+        LvSet::text(_lblLastAnnounce, text);
     } else {
-        lv_label_set_text(_lblLastAnnounce, "Announced: never");
+        LvSet::text(_lblLastAnnounce, "Announced: never");
     }
 }
 
