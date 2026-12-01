@@ -61,7 +61,7 @@
 #define TFT_BL 17
 #define TFT_WIDTH 320
 #define TFT_HEIGHT 240
-#define TFT_SPI_FREQ 15000000
+#define TFT_SPI_FREQ 27000000  // T-Deck's shared-bus rate; same ST7789 driver
 
 // Keyboard bus and separate RTC/sensor bus; no native USB on GPIO19/20.
 #define I2C_SDA 20
