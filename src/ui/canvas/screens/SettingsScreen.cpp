@@ -647,6 +647,17 @@ void SettingsScreen::buildIdentityMenu() {
     char buf[40];
     addRow(("Name: " + std::string(s.displayName.isEmpty() ? "(none)" : s.displayName.c_str())), RowAction::Edit, 3);
     addRow("ID: " + std::string(_identityHash.c_str()));
+    const auto stamps = _backend ? _backend->stamps() : decltype(_backend->stamps()){};
+    if (stamps.needed && stamps.held >= stamps.needed) {
+        addRow("Stamps: Ready");
+    } else if (stamps.needed) {
+        if (stamps.needed == 1) addRow("Stamps: Finding");
+        else {
+            snprintf(buf, sizeof(buf), "Stamps: Finding %u of %u", unsigned(stamps.held + 1), unsigned(stamps.needed));
+            addRow(buf);
+        }
+        addRow("Faster at ratspeak.org");
+    }
     if (s.announceInterval == handheld::announce::Off) addRow("Auto Announce: OFF", RowAction::Edit, 4);
     else {
         snprintf(buf, sizeof(buf), "Auto Announce: %um", unsigned(s.announceInterval));

@@ -89,6 +89,10 @@ public:
 
     AnnounceResult announce(const uint8_t* appData, size_t len) override;
     unsigned long lastAnnounceTime() const override { return _lastAnnounceMs; }
+    size_t stampRequests(StampRequest* out, size_t capacity) override;
+    bool installStamp(uint8_t endpoint, const uint8_t stamp[14]) override;
+    Stamps stamps() const override;
+    bool takeStampsProvided() override { const bool provided = _stampsProvided; _stampsProvided = false; return provided; }
     uint32_t announceFilterCount() const override;
     void configureVoice(const handheld::voice::Settings&) override;
     handheld::voice::Status voiceStatus() const override { return _voice.status(); }
@@ -167,6 +171,7 @@ private:
                                       uint8_t* raw, size_t capacity, size_t& rawLen);
     AnnounceResult emitAnnounce(const uint8_t* appData, size_t len);
     bool ensureDestinationStamp(uint8_t endpoint);
+    void holdDestinationStamp(uint8_t endpoint, const uint8_t stamp[14]);
     void persistDestinationStamps(uint64_t now);
     void destinationStampPath(uint8_t endpoint, char (&path)[64]) const;
     void pollPathResponses();
@@ -253,6 +258,7 @@ private:
     RustStampWork _destinationWork;
     uint8_t _stampEndpoint = 0, _stampRead = 0, _stampDirty = 0;
     uint8_t _stampBytes[2][14] = {};
+    bool _stampsProvided = false;
     uint64_t _stampRetryAt = 0, _stampSaveAt = 0;
     handheld::propagation::Nodes _propagationNodes;
     uint64_t _nextPropagationPoll = 0;

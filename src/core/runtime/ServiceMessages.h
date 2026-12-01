@@ -118,6 +118,7 @@ struct Status {
     storage::HistoryMode history = storage::HistoryMode::Rolling;
     bool scanRunning = false;
     bool gpsFix = false;
+    uint8_t stampsHeld = 0, stampsNeeded = 0; // Active identity; needed 0 before it loads.
     char identity[33] = {};
     char identityHex[33] = {}; // Full identity; identity above is display-only.
     char destination[33] = {};

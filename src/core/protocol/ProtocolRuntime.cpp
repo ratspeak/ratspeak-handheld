@@ -447,8 +447,9 @@ void ProtocolRuntime::loop() {
     persistDestinationStamps(_clock.nowMs());
     if (_enginesUp && _voiceEnabled && !_maintenanceRadio && _clock.nowMs() >= _nextVoiceAnnounce) {
         uint8_t raw[200], seed[5];size_t length=0;RustEntropy::fill(seed,sizeof seed);
-        const bool sent=ensureDestinationStamp(1) &&
-            rs_handheld_voice_announce(_ctx,seed,RustClock::epochSecs(),0,raw,sizeof raw,&length)==RS_HANDHELD_OK && _pump.sendAll(raw,length);
+        ensureDestinationStamp(1);
+        const bool sent=rs_handheld_voice_announce(_ctx,seed,RustClock::epochSecs(),0,raw,sizeof raw,&length)==RS_HANDHELD_OK &&
+            _pump.sendAll(raw,length);
         _nextVoiceAnnounce=_clock.nowMs()+(sent?10800000:5000);
     }
 
@@ -699,8 +700,7 @@ bool ProtocolRuntime::ensureDestinationStamp(uint8_t endpoint) {
         const bool ready = _destinationWork.state() == RustStampWork::State::Complete &&
             rs_handheld_rns_install_destination_stamp(_ctx, endpoint, result.stamp) == RS_HANDHELD_OK;
         if (ready) {
-            memcpy(_stampBytes[endpoint], result.stamp, sizeof _stampBytes[endpoint]);
-            _stampDirty |= bit;
+            holdDestinationStamp(endpoint, result.stamp);
             Serial.printf("[STAMP] destination %u ready, attempts=%llu slice=%luus\n", unsigned(endpoint),
                           (unsigned long long)result.attempts, (unsigned long)_destinationWork.maxSliceUs());
         }
@@ -715,6 +715,63 @@ bool ProtocolRuntime::ensureDestinationStamp(uint8_t endpoint) {
         }
     }
     return false;
+}
+
+// A stamp the device now holds, found here or by a USB host: stored soon, and announced
+// stamped so networks that require stamps hear it without waiting for the next interval.
+void ProtocolRuntime::holdDestinationStamp(uint8_t endpoint, const uint8_t stamp[14]) {
+    memcpy(_stampBytes[endpoint], stamp, sizeof _stampBytes[endpoint]);
+    _stampDirty |= uint8_t(1u << endpoint);
+    _stampSaveAt = 0;
+    if (endpoint == 0 && _lastAnnounceMs && !(_announceTiming & NormalPending)) {
+        _normalAnnouncePendingLen = _lastAppDataLen;
+        _normalAnnouncePendingUntil = millis();
+        _announceTiming |= NormalPending;
+    }
+    if (endpoint == 1) _nextVoiceAnnounce = 0;
+}
+
+size_t ProtocolRuntime::stampRequests(StampRequest* out, size_t capacity) {
+    handheld::assertDeviceOwner();
+    if (!_ctx || !_identityLoaded) return 0;
+    size_t count = 0;
+    for (uint8_t endpoint = 0; endpoint < 2 && count < capacity; ++endpoint) {
+        StampRequest& request = out[count];
+        if (rs_handheld_rns_destination_stamp_status(_ctx, endpoint, request.material, &request.target) !=
+            RS_HANDHELD_PENDING) continue;
+        request.endpoint = endpoint;
+        ++count;
+    }
+    return count;
+}
+
+bool ProtocolRuntime::installStamp(uint8_t endpoint, const uint8_t stamp[14]) {
+    handheld::assertDeviceOwner();
+    if (!_ctx || !_identityLoaded || endpoint > 1) return false;
+    uint8_t copy[14];
+    memcpy(copy, stamp, sizeof copy);
+    if (rs_handheld_rns_install_destination_stamp(_ctx, endpoint, copy) != RS_HANDHELD_OK) return false;
+    // A search for the same stamp on this device has nothing left to do.
+    if (_stampEndpoint == endpoint && _destinationWork.state() != RustStampWork::State::Idle)
+        _destinationWork.reset();
+    holdDestinationStamp(endpoint, copy);
+    const Stamps now = stamps();
+    _stampsProvided |= now.needed && now.held == now.needed;
+    return true;
+}
+
+// Delivery always needs its stamp; voice only while voice is on.
+ProtocolBackend::Stamps ProtocolRuntime::stamps() const {
+    handheld::assertDeviceOwner();
+    Stamps result;
+    if (!_ctx || !_identityLoaded) return result;
+    result.needed = _voiceEnabled ? 2 : 1;
+    for (uint8_t endpoint = 0; endpoint < result.needed; ++endpoint) {
+        uint8_t material[90];
+        uint16_t target = 0;
+        if (rs_handheld_rns_destination_stamp_status(_ctx, endpoint, material, &target) == RS_HANDHELD_OK) ++result.held;
+    }
+    return result;
 }
 
 void ProtocolRuntime::persistDestinationStamps(uint64_t now) {
@@ -739,7 +796,8 @@ ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
         Serial.println("[RUST] announce: backend not ready");
         return AnnounceResult::Failed;
     }
-    if (!ensureDestinationStamp(0)) return AnnounceResult::Deferred;
+    // Unstamped until the stamp is held; the search keeps going between announces.
+    ensureDestinationStamp(0);
     // Persist the independent 40-bit wire ordering value and any key rotation before building
     // the signed announce. Wall time/uptime only govern rotation; they are never conflated with
     // the on-wire logical counter. Same/backward wall time is coalesced and retried next second.

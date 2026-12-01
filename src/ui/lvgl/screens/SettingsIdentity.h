@@ -89,4 +89,5 @@ enum class SettingId : uint8_t {
     PropagationClearNode,
     PropagationSync,
     StorageHistory,
+    Stamps,
 };

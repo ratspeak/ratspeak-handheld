@@ -815,6 +815,16 @@ void LvSettingsScreen::buildItems() {
         [this](int) { return _identityHash; }});
     _items.back().id = SettingId::IdentityHash;
     idx++;
+    // A new identity's stamps take this device a while; the web flasher finds them in seconds.
+    _items.push_back({"Stamps", SettingType::READONLY, nullptr, nullptr, [this](int) -> String {
+        if (!_service || !_service->status().stampsNeeded) return String("-");
+        const auto& status = _service->status();
+        if (status.stampsHeld >= status.stampsNeeded) return String("Ready");
+        if (status.stampsNeeded == 1) return String("Finding");
+        return "Finding, " + String(status.stampsHeld + 1) + " of " + String(status.stampsNeeded);
+    }});
+    _items.back().id = SettingId::Stamps;
+    idx++;
     _categories.push_back({"Identity", devStart, idx - devStart,
         [&s]() -> String {
             String name = s.displayName.isEmpty() ? String("Unnamed device") : s.displayName;

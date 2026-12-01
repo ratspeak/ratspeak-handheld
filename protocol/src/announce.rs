@@ -79,8 +79,9 @@ pub(super) fn endpoint_stamp(
     }
 }
 
-/// `Pending` means generation is needed. It publishes the public material
-/// and target; `Ok` means an announce can be built immediately.
+/// `Pending` means no stamp is held yet: it publishes the public material and
+/// target for the firmware or a USB host to search. Announces go out
+/// unstamped meanwhile; `Ok` means they carry the held stamp.
 /// # Safety
 /// `ctx` is live, `material` and `cost_fp` are writable for their declared widths.
 #[unsafe(no_mangle)]
@@ -228,9 +229,8 @@ pub unsafe extern "C" fn rs_handheld_rns_announce(
         };
         let out_slice = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
 
-        let Ok(stamp) = endpoint_stamp(unsafe { &*ctx }, 0) else {
-            return RsHandheldStatus::Pending;
-        };
+        // Unstamped until a stamp is held: peers that do not enforce stamps still hear it.
+        let stamp = endpoint_stamp(unsafe { &*ctx }, 0).unwrap_or(None);
         match id.create_announce_stamped(
             &name_hash(LXMF_DELIVERY_NAME),
             &random_hash,

@@ -349,6 +349,10 @@ void DeviceService::refreshStatus() {
     strlcpy(_status.identityHex, _backend.identityHashHex().c_str(), sizeof(_status.identityHex));
     strlcpy(_status.destination, _backend.destinationHashHex().c_str(), sizeof(_status.destination));
     strlcpy(_status.publicKey, _backend.publicKeyHex().c_str(), sizeof(_status.publicKey));
+    const auto stamps = _backend.stamps();
+    _status.stampsHeld = stamps.held;
+    _status.stampsNeeded = stamps.needed;
+    if (_backend.takeStampsProvided()) notice("Stamps ready");
     uint32_t fingerprint = 2166136261u;
     auto fingerprintBytes = [&](const void* data, size_t length) {
         const auto* bytes = static_cast<const uint8_t*>(data);
@@ -710,7 +714,7 @@ void DeviceService::execute(uint8_t slot) {
             : _identities.importIdentity(_config.settings().displayName);
         ++_status.identityRevision;
         complete(slot, index >= 0 ? Outcome::Ok : Outcome::Failed,
-                 index >= 0 ? "Identity added" : "Identity operation failed"); break;
+                 index >= 0 ? "Identity added. Stamps take a while." : "Identity operation failed"); break;
     }
     case Operation::Scan:
         if (_scanSlot != ServiceMailbox::NoSlot || !startScan || !finishScan) { complete(slot, Outcome::Failed, "Scan unavailable"); break; }

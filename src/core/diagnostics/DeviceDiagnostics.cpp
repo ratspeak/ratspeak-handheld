@@ -5,6 +5,7 @@
 #include "ratspeak_protocol.h"
 #include "voice/VoiceWorker.h"
 #include "storage/LegacyMessageArena.h"
+#include "storage/Hex.h"
 #include <cctype>
 #include <cstring>
 #include <esp_heap_caps.h>
@@ -386,6 +387,31 @@ void DeviceDiagnostics::handleSerialLineCommand(const char* line) {
     if (!line || !*line) return;
 
     switch ((char)std::toupper((unsigned char)line[0])) {
+        case 'S': {
+            // Destination stamps for a USB host (the web flasher): `S` lists what the device
+            // needs as public material, `S<endpoint> <stamp hex>` hands one back.
+            if (!line[1]) {
+                ProtocolBackend::StampRequest requests[2];
+                const size_t count = backend->stampRequests(requests, 2);
+                char material[181];
+                for (size_t i = 0; i < count; ++i) {
+                    storage::encodeHex(requests[i].material, sizeof requests[i].material, material);
+                    Serial.printf("[STAMPS] {\"endpoint\":%u,\"target\":%u,\"material\":\"%s\"}\n",
+                        unsigned(requests[i].endpoint), unsigned(requests[i].target), material);
+                }
+                Serial.printf("[STAMPS] {\"requests\":%u,\"identity\":%s}\n", unsigned(count),
+                    backend->identityHashHex().isEmpty() ? "false" : "true");
+                break;
+            }
+            uint8_t stamp[14];
+            const char endpoint = line[1];
+            const bool saved = (endpoint == '0' || endpoint == '1') && line[2] == ' ' &&
+                storage::decodeHex(line + 3, strlen(line + 3), stamp, sizeof stamp) &&
+                backend->installStamp(uint8_t(endpoint - '0'), stamp);
+            Serial.printf("[STAMPS] {\"endpoint\":%d,\"saved\":%s}\n",
+                endpoint == '0' || endpoint == '1' ? endpoint - '0' : -1, saved ? "true" : "false");
+            break;
+        }
         case 'U': {
             diagnostics::RemoteUiRequest request;
             const char* error = nullptr;
@@ -475,6 +501,7 @@ void DeviceDiagnostics::printSerialHelp() {
     Serial.println("[SERIAL] commands: ? help | a announce | t raw-test | d diag | r rssi | i irq | p tx-power-cycle | m min-power | q iq | +/- freq");
     Serial.println("[SERIAL] line commands: F<hz> exact-frequency | P<dBm> exact-tx-power | L<len> [dest_hash] LXMF test");
     Serial.println("[SERIAL] lite relay diag: H<len> [dest] Header2 data | J [dest] linkreq | K<ctx_hex> link-data | Y<ctx_hex> link-proof");
+    Serial.println("[SERIAL] stamps: S needed stamps | S<endpoint> <stamp_hex> install one");
     if (remoteUi) Serial.println("[SERIAL] UI: U <id> view [offset] | U <id> hold | U <id> key <up/down/left/right/enter/backspace/escape/tab> | U <id> char <32..126> [ctrl]");
     if (boardHelp) Serial.println(boardHelp);
 }

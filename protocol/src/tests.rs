@@ -459,7 +459,7 @@ fn announce(ctx: *mut RsHandheldRns, ratchet: *const [u8; 32], app: &[u8]) -> (V
 }
 
 #[test]
-fn announce_waits_for_a_verified_destination_stamp_and_reuses_it() {
+fn announce_goes_unstamped_until_a_verified_destination_stamp_and_reuses_it() {
     use rns_lite_core::stamps::{NetworkStampSearch, Progress};
 
     let ctx = loaded_ctx();
@@ -492,6 +492,21 @@ fn announce_waits_for_a_verified_destination_stamp_and_reuses_it() {
         unsafe { rs_handheld_rns_install_destination_stamp(ctx, 0, &[0; 14]) },
         RsHandheldStatus::ErrCrypto
     );
+    // While the stamp is searched for, announces go out unstamped.
+    let (payload, dest) = announce_at(
+        ctx,
+        &RNG_SEED,
+        UNIX_SECS,
+        core::ptr::null(),
+        &[0x92, 0xc0, 0xc0],
+    );
+    let view = rns_lite_core::identity::AnnounceView::parse(
+        &payload,
+        false,
+        RS_HANDHELD_ANNOUNCE_MAX_APP_DATA,
+    )
+    .unwrap();
+    assert!(!view.check_stamp(&dest, target).stamped);
     let mut search = NetworkStampSearch::new(&material, target, 4096).unwrap();
     let mut nonce = 0u32;
     let Progress::Complete { stamp, .. } = search.step(4096, |candidate| {

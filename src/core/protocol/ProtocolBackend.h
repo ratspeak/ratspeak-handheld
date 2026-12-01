@@ -37,6 +37,16 @@ public:
     virtual String destinationHashHex() const = 0;
     virtual String destinationHashStr() const = 0;
 
+    // Destination stamps (Reticulum 1.6.1). A USB host may search for them from the public
+    // material and hand them back; the device checks each against its identity.
+    struct StampRequest { uint8_t endpoint; uint16_t target; uint8_t material[90]; };
+    struct Stamps { uint8_t held = 0, needed = 0; }; // needed 0: no identity yet.
+    virtual size_t stampRequests(StampRequest*, size_t) { return 0; }
+    virtual bool installStamp(uint8_t, const uint8_t[14]) { return false; }
+    virtual Stamps stamps() const { return {}; }
+    // True once after a USB host completed the stamps the device needs.
+    virtual bool takeStampsProvided() { return false; }
+
     // Endpoint / transport state.
     virtual bool isTransportActive() const = 0;
     virtual size_t pathCount() const = 0;
