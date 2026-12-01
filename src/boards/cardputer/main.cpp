@@ -149,6 +149,7 @@ unsigned long maxLoopTime = 0;
 // --- Intervals ---
 constexpr unsigned long RNS_INTERVAL_MS = 10;         // 10 ms minimum protocol poll interval
 constexpr unsigned long RENDER_INTERVAL_MS = 50;       // 20 FPS
+constexpr unsigned long KEY_RENDER_FLOOR_MS = 16;      // typing bursts cannot saturate SPI
 constexpr unsigned long STATUS_UPDATE_MS = 1000;       // 1 Hz status bar
 constexpr unsigned long HEARTBEAT_INTERVAL_MS = 5000;
 
@@ -1157,8 +1158,10 @@ void loop() {
         rnsInterval = RNS_INTERVAL_MS;  // 200 Hz when active
     }
 
-    // 10. Render (20 FPS, skip if screen off or dimmed-frozen)
-    if (now - lastRender >= RENDER_INTERVAL_MS) {
+    // 10. Render (20 FPS, at once after a key; skip if screen off or dimmed-frozen).
+    // inputPending holds an observed key until its frame is flushed.
+    if (now - lastRender >= RENDER_INTERVAL_MS ||
+        (handheld::inputPending && now - lastRender >= KEY_RENDER_FLOOR_MS)) {
         lastRender = now;
         if (power.isScreenOn() && power.state() != PowerManager::DIMMED) {
             // Status bar needs periodic refresh for battery + connection indicators
