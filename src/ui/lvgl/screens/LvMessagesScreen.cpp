@@ -271,13 +271,9 @@ void LvMessagesScreen::bindRows() {
             lv_obj_scroll_to_view(target,LV_ANIM_OFF);self->reportViewport();
         },LV_EVENT_FOCUSED,this);
         lv_group_add_obj(LvInput::group(),row);
-        // LVGL owns each bounded avatar buffer until its canvas is deleted.
-        if (auto* pixels=lv_mem_alloc(LxmFaceAvatar::bufferSize(AvatarSize))) {
-            auto avatar=LxmFaceAvatar::create(row,12,(RowHeight-AvatarSize)/2,AvatarSize,pixels,Theme::PRIMARY_SUBTLE,
-                                              value.unreadCount?Theme::PRIMARY:Theme::BORDER);
-            lv_obj_add_event_cb(avatar.canvas,[](lv_event_t* event) { lv_mem_free(lv_event_get_user_data(event)); },LV_EVENT_DELETE,pixels);
-            LxmFaceAvatar::render(avatar.canvas,String(peer));
-        }
+        auto avatar=LxmFaceAvatar::createOwned(row,12,(RowHeight-AvatarSize)/2,AvatarSize,Theme::PRIMARY_SUBTLE,
+                                               value.unreadCount?Theme::PRIMARY:Theme::BORDER);
+        if (avatar.canvas) LxmFaceAvatar::render(avatar.canvas,String(peer));
         widgets.name=label(row,&lv_font_rsdeck_14,Theme::TEXT_PRIMARY,TextX,2,Theme::CONTENT_W-TextX-58);
         // DOT only truncates after exhausting the label's height; keep the preview's line clear.
         lv_obj_set_height(widgets.name,lv_font_get_line_height(&lv_font_rsdeck_14));

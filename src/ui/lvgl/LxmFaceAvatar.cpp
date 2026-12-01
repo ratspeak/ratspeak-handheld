@@ -101,12 +101,11 @@ lv_color_t toLvColor(const LxmColor& color) {
     return lv_color_hex(rgb);
 }
 
+// Pixel centre (x + 0.5, y + 0.5) within radius size/2, scaled by 2 to stay integral.
 bool inCircle(int x, int y, int size) {
-    double center = (double)size / 2.0;
-    double radius = (double)size / 2.0;
-    double dx = ((double)x + 0.5) - center;
-    double dy = ((double)y + 0.5) - center;
-    return (dx * dx + dy * dy) <= (radius * radius);
+    const int dx = 2 * x + 1 - size;
+    const int dy = 2 * y + 1 - size;
+    return dx * dx + dy * dy <= size * size;
 }
 
 }  // namespace
@@ -144,6 +143,17 @@ View create(lv_obj_t* parent, lv_coord_t x, lv_coord_t y, lv_coord_t size,
     lv_obj_set_style_pad_all(view.canvas, 0, 0);
     lv_obj_clear_flag(view.canvas, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
+    return view;
+}
+
+View createOwned(lv_obj_t* parent, lv_coord_t x, lv_coord_t y, lv_coord_t size,
+                 uint32_t bg, uint32_t border) {
+    // The LVGL heap is PSRAM; a 3-5 KB buffer from malloc would land in internal RAM.
+    void* pixels = lv_mem_alloc(bufferSize(size));
+    if (!pixels) return {};
+    View view = create(parent, x, y, size, pixels, bg, border);
+    lv_obj_add_event_cb(view.canvas, [](lv_event_t* event) { lv_mem_free(lv_event_get_user_data(event)); },
+                        LV_EVENT_DELETE, pixels);
     return view;
 }
 

@@ -204,10 +204,8 @@ void LvHomeScreen::createUI(lv_obj_t* parent) {
     lv_obj_set_style_radius(rail, 0, 0);
     lv_obj_clear_flag(rail, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
-    _avatarBuffer.assign(LxmFaceAvatar::bufferSize(kAvatarSize), 0);
-    auto avatar = LxmFaceAvatar::create(_identityPanel, 11, kAvatarY, kAvatarSize,
-                                        _avatarBuffer.data(),
-                                        Theme::PRIMARY_SUBTLE, Theme::BORDER_ACTIVE);
+    auto avatar = LxmFaceAvatar::createOwned(_identityPanel, 11, kAvatarY, kAvatarSize,
+                                             Theme::PRIMARY_SUBTLE, Theme::BORDER_ACTIVE);
     _avatarBox = avatar.box;
     _avatarCanvas = avatar.canvas;
     _avatarSeed = "";

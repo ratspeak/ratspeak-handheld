@@ -45,7 +45,6 @@ private:
     unsigned long _lastUptime = 0;
     uint32_t _lastHeap = 0;
     String _avatarSeed;
-    std::vector<uint8_t> _avatarBuffer;
 
     lv_obj_t* _identityPanel = nullptr;
     lv_obj_t* _avatarBox = nullptr;
