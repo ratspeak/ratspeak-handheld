@@ -23,6 +23,8 @@ private:
     bool _touched = false;
     int16_t _x = 0;
     int16_t _y = 0;
+    uint32_t _lastFrame = 0;
+    static constexpr uint32_t STALE_MS = 100;
 
     // GT911 raw coordinate bounds (touchpad is slightly larger than display area).
     // Calibrated on T-Deck Plus — consistent across multiple devices.

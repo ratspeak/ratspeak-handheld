@@ -47,11 +47,14 @@ bool TouchInput::begin() {
 }
 
 void TouchInput::update() {
-    readGT911();
+    const uint32_t now = millis();
+    if (readGT911()) _lastFrame = now;
+    // A held finger keeps reporting; only a long silence counts as a lift.
+    else if (_touched && now - _lastFrame >= STALE_MS) _touched = false;
 }
 
+// True when a new frame was consumed. Without one the last state stands.
 bool TouchInput::readGT911() {
-    _touched = false;
     if (!selectRegister(_i2cAddress, GT911_STATUS_REG)) return false;
     Wire.requestFrom(_i2cAddress, (uint8_t)1);
     if (!Wire.available()) return false;
@@ -59,9 +62,11 @@ bool TouchInput::readGT911() {
     const uint8_t status = Wire.read();
     const bool bufferReady = (status & 0x80) != 0;
     const uint8_t points = status & 0x0F;
-    if (!bufferReady || points == 0) {
+    if (!bufferReady) return false;
+    if (points == 0) {
+        _touched = false;
         releaseBuffer(_i2cAddress);
-        return false;
+        return true;
     }
 
     // First point: track id, then two little-endian coordinates and the contact size.
