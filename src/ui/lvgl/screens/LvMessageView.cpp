@@ -8,6 +8,7 @@
 #include "Theme.h"
 #include "LvTheme.h"
 #include "LvTabBar.h"
+#include "LvSetIfChanged.h"
 #include "util/PerfTrace.h"
 #include <Arduino.h>
 #include <time.h>
@@ -716,12 +717,12 @@ void LvMessageView::updateHistoryFocus() {
     for(size_t i=0;i<_rowCount;++i) if(_bubbleBoxes[i]) {
         const auto* row=_service->historyWindow().span(i);
         const auto normal=_rrcMode || !row || row->incoming()?Theme::BORDER:bubbleBorderColor(static_cast<LXMFStatus>(row->status));
-        lv_obj_set_style_border_color(_bubbleBoxes[i],lv_color_hex(i==focus?Theme::ACCENT:normal),0);
-        lv_obj_set_style_border_width(_bubbleBoxes[i],i==focus?2:1,0);
+        LvSet::borderColor(_bubbleBoxes[i],i==focus?Theme::ACCENT:normal);
+        LvSet::borderWidth(_bubbleBoxes[i],i==focus?2:1);
     }
     for (size_t i = 0; i < _rowCount; ++i) if (_readButtons[i]) {
-        lv_obj_set_style_border_color(_readButtons[i], lv_color_hex(i == focus ? Theme::ACCENT : Theme::BORDER), 0);
-        lv_obj_set_style_bg_color(_readButtons[i], lv_color_hex(i == focus ? Theme::PRIMARY_SUBTLE : Theme::BG_ELEVATED), 0);
+        LvSet::borderColor(_readButtons[i], i == focus ? Theme::ACCENT : Theme::BORDER);
+        LvSet::bgColor(_readButtons[i], i == focus ? Theme::PRIMARY_SUBTLE : Theme::BG_ELEVATED);
     }
 }
 
@@ -771,10 +772,8 @@ void LvMessageView::updateHistoryControls() {
             notice = "New messages"; _noticeAction = 2;
         }
     }
-    if (notice) {
-        if (strcmp(lv_label_get_text(_historyNoticeLabel), notice)) lv_label_set_text(_historyNoticeLabel, notice);
-        lv_obj_clear_flag(_historyNotice, LV_OBJ_FLAG_HIDDEN);
-    } else lv_obj_add_flag(_historyNotice, LV_OBJ_FLAG_HIDDEN);
+    if (notice) LvSet::text(_historyNoticeLabel, notice);
+    LvSet::hidden(_historyNotice, !notice);
 
     const auto queued=matches && !_rrcMode?window.queuedAudioSeconds():0;
     if(queued && !_queuedAudio) {
