@@ -7,6 +7,7 @@
 #include "ratspeak_protocol.h"
 #include "runtime/ResourceBudget.h"
 #ifdef ARDUINO
+#include <esp_freertos_hooks.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -187,10 +188,25 @@ private:
 
 #ifdef ARDUINO
     // All protocol clients share one task and queue. The worker does no I/O
-    // other than entropy and always yields to the radio/service and idle tasks.
+    // other than entropy and yields to the radio/service and idle tasks after every slice.
     inline static std::atomic<Job*> _jobs[6]{};
     inline static std::atomic<bool> _running{false};
     inline static uint64_t _retryAt = 0; // protocol owner only
+    // Core 0's idle task feeds the task watchdog, and the service task shares this priority:
+    // together they can starve it, so the worker sleeps whenever idle has not run for 250 ms.
+    static constexpr TickType_t IdleGapTicks = pdMS_TO_TICKS(250);
+    inline static std::atomic<TickType_t> _idleSeen{0};
+    inline static bool _idleHooked = false;
+    static bool noteIdle() {
+        _idleSeen.store(xTaskGetTickCount(), std::memory_order_relaxed);
+        return true;
+    }
+    static void yieldToIdle() {
+        vTaskDelay(1);
+        while (_idleHooked &&
+               xTaskGetTickCount() - _idleSeen.load(std::memory_order_relaxed) > IdleGapTicks)
+            vTaskDelay(pdMS_TO_TICKS(10));
+    }
     static void kick(uint64_t now) {
         if (_running.load(std::memory_order_acquire) || now < _retryAt) return;
         constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
@@ -206,6 +222,10 @@ private:
             heap_caps_get_largest_free_block(caps) < stack + 1024) return;
         bool idle = false;
         if (!_running.compare_exchange_strong(idle, true)) return;
+        if (!_idleHooked) {
+            _idleSeen.store(xTaskGetTickCount(), std::memory_order_relaxed);
+            _idleHooked = esp_register_freertos_idle_hook_for_cpu(noteIdle, 0) == ESP_OK;
+        }
         if (xTaskCreatePinnedToCore(run, "ratspeak-stamp", stack, nullptr, 1, nullptr, 0) != pdPASS)
             _running.store(false, std::memory_order_release);
     }
@@ -221,7 +241,7 @@ private:
                     slot.store(nullptr, std::memory_order_release);
                     job->release();
                 }
-                vTaskDelay(1);
+                yieldToIdle();
             }
             if (busy) idleSince = millis();
             else if (uint32_t(millis() - idleSince) >= 15000) break;
