@@ -1452,6 +1452,7 @@ void loop() {
         const bool frameDue = now - lastLvglTime >= lvglInterval;
         if (powerMgr.isScreenOn() && (inputBurst || frameDue)) {
             lastLvglTime = now;
+            if (inputBurst) LvInput::readyInputFrame(false);
             lv_timer_handler();
         }
     }

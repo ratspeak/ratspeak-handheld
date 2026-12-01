@@ -19,6 +19,8 @@ public:
     bool hadActivity() const { return _activity; }
     bool hadStrongActivity() const { return _strongActivity; }
     bool hadLongPress() const { return _pointerInput.longPress; }
+    // A touch poll this pass that LVGL must read: contact, or its release.
+    bool hadTouchSample() const { return _touchSample; }
 private:
     Keyboard* _kb = nullptr;
     Trackball* _pointer = nullptr;
@@ -26,7 +28,7 @@ private:
     Power* _powerMgr = nullptr;
     PointerInput _pointerInput;
     KeyEvent _keyEvent;
-    bool _hasKey = false, _activity = false, _strongActivity = false;
+    bool _hasKey = false, _activity = false, _strongActivity = false, _touchSample = false;
     uint8_t _speed = 3;
     uint32_t _lastTouchPoll = 0;
 };

@@ -230,6 +230,16 @@ bool feedKey(const KeyEvent& evt) {
     return true;
 }
 
+void readyInputFrame(bool touchSample) {
+    // Read timers were registered after the display, so LVGL runs them first.
+    if (touchSample && s_touchIndev && s_touchIndev->driver->read_timer)
+        lv_timer_ready(s_touchIndev->driver->read_timer);
+    // The floor bounds input-driven redraws to ~60 FPS on the shared SPI bus.
+    lv_disp_t* disp = lv_disp_get_default();
+    if (disp && disp->refr_timer && lv_tick_elaps(disp->refr_timer->last_run) >= 16)
+        lv_timer_ready(disp->refr_timer);
+}
+
 lv_group_t* group() {
     return s_group;
 }

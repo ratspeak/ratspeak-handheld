@@ -9,7 +9,7 @@ void InputManager::begin(Keyboard* kb, Trackball* pointer, TouchInput* touch) {
 }
 
 void InputManager::update(bool dispatchReady) {
-    _hasKey = _activity = _strongActivity = false;
+    _hasKey = _activity = _strongActivity = _touchSample = false;
     const bool screenOn = !_powerMgr || _powerMgr->isScreenOn();
     const uint32_t now = millis();
     const bool clickEnabled=!handheld::voice::AudioCoordinator::instance().blocksPointerClick();
@@ -53,7 +53,9 @@ void InputManager::update(bool dispatchReady) {
     // LvInput can reject a touch held across sleep until a fresh press.
     if (_touch && now - _lastTouchPoll >= 20) {
         _lastTouchPoll = now;
+        const bool wasTouched = _touch->isTouched();
         _touch->update();
+        _touchSample = screenOn && (wasTouched || _touch->isTouched());
         if (screenOn && _touch->isTouched()) _activity = _strongActivity = true;
     }
 }

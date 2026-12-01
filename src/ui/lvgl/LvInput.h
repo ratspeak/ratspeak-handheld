@@ -28,6 +28,9 @@ bool canAcceptKey();
 void noteKeyActivity();
 // Clear stale renderer events and reject a touch held across display-off.
 void setEnabled(bool enabled);
+// Before an input-driven lv_timer_handler: read a fresh touch sample and draw
+// the result in that pass rather than at the next frame interval.
+void readyInputFrame(bool touchSample);
 
 // Get the LVGL input group (for focusing widgets)
 lv_group_t* group();

@@ -1539,11 +1539,17 @@ void handheld::lvgl_application::loop() {
     {
         unsigned long now = millis();
         unsigned long lvglInterval = powerMgr.isDimmed() ? 200 : LVGL_INTERVAL_MS;
-        bool inputBurst = inputManager.hadActivity() || remoteInput;
+#if HAS_TOUCH
+        const bool touchSample = inputManager.hadTouchSample();
+#else
+        const bool touchSample = false;
+#endif
+        bool inputBurst = inputManager.hadActivity() || remoteInput || touchSample;
         LvInput::setEnabled(powerMgr.isScreenOn());
         const bool frameDue = now - lastLvglTime >= lvglInterval;
         if (powerMgr.isScreenOn() && (inputBurst || frameDue)) {
             lastLvglTime = now;
+            if (inputBurst) LvInput::readyInputFrame(touchSample);
             lv_timer_handler();
         }
     }
