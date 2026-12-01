@@ -4,7 +4,7 @@
 #include "KeyEvent.h"
 
 // UI-owner arbitration for a trackball or encoder. Motion is deliberately
-// coalesced (Deck +/-20 pulses, Pager +/-2 detents); clicks are discrete.
+// coalesced (Deck +/-20 pulses, Pager +/-4 detents); clicks are discrete.
 // Two pending clicks plus LvInput's six keys fit the eight-event input budget.
 class PointerInput {
 public:
@@ -13,12 +13,13 @@ public:
         _now = now;
         _encoder = encoder;
         _threshold = encoder ? 1 : 6 - speed;
-        _rate = 300 - 40 * speed;
+        // Encoder detents are already clean single steps; pace them per detent.
+        _rate = encoder ? 10 * (7 - speed) : 300 - 40 * speed;
         activity = dx || dy;
         strongActivity = false;
         longPress = false;
         if (screenOn) {
-            const int limit = encoder ? 2 : 20;
+            const int limit = encoder ? 4 : 20;
             _x = clamp(int(_x) + dx, limit);
             _y = clamp(int(_y) + dy, limit);
         } else {
