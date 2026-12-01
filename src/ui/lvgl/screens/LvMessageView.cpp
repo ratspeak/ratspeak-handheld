@@ -1238,15 +1238,21 @@ void LvMessageView::sendCurrentMessage(bool viaLink) {
     _retainedDraftRevision = revision;
     _retainedDraftIdentity = identity;
     _sendPending = true;
+    _sendingLength = _inputText.size();
     const auto id = _service->action(handheld::Operation::Send, _peerHex, _inputText, viaLink,
-        [this, revision, identity](const handheld::Result& result) {
+        [this, revision, identity, sent = _inputText](const handheld::Result& result) {
             _sendPending = false;
             const bool sameView = !_rrcMode && _peerHex == _retainedDraftPeer && _service &&
                                   _service->status().generation == identity;
             if (result.outcome == handheld::Outcome::Ok) {
-                if (sameView && _draftRevision == revision) _inputText.clear();
-                if (_retainedDraftRevision == revision && _retainedDraftIdentity == identity) {
-                    _retainedDraft.clear(); _retainedDraftPeer.clear();
+                // Keep only what was typed after Send; the sent text must not be resent.
+                const auto unsent = [&sent](std::string& draft) {
+                    if (!draft.compare(0, sent.size(), sent)) draft.erase(0, sent.size());
+                };
+                if (sameView) unsent(_inputText);
+                if (_retainedDraftIdentity == identity && _retainedDraftRevision >= revision) {
+                    unsent(_retainedDraft);
+                    if (_retainedDraft.empty()) _retainedDraftPeer.clear();
                 }
             }
             // The screen object is app-owned; its widgets are not. Never touch
@@ -1332,6 +1338,7 @@ bool LvMessageView::handleKey(const KeyEvent& event) {
             }
             return true;
         }
+        if (_sendPending && _peerHex == _retainedDraftPeer && _inputText.size() <= _sendingLength) return true;
         if (!_inputText.empty()) {
             _inputText.pop_back();
             composerEdited();

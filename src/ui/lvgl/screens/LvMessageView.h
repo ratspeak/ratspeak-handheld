@@ -128,6 +128,7 @@ private:
     bool _nameInFlight = false, _nameResolved = false;
     uint32_t _nameNodeRevision = 0, _nameIdentity = 0;
     bool _sendPending = false;
+    size_t _sendingLength = 0;
     std::string _retainedDraftPeer, _retainedDraft;
     uint64_t _nextDraftRevision = 1, _draftRevision = 1, _retainedDraftRevision = 0;
     uint32_t _retainedDraftIdentity = 0;
