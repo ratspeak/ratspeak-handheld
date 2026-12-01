@@ -67,7 +67,8 @@ public:
     explicit ServiceClient(ServiceMailbox& mailbox)
         : nodes(*this), protocol(_status), _mailbox(mailbox) {}
     bool initialize(const UserConfig& source);
-    void poll();
+    // True when a UI-visible result was consumed or the identity changed.
+    bool poll();
     const Status& status() const { return _status; }
     uint32_t action(Operation op, const std::string& peer = "", const std::string& body = "",
                     uint32_t argument = 0, Completion completion = {});

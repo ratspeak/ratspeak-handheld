@@ -190,10 +190,11 @@ bool ServiceClient::applySettings(Completion completion, bool applyRadio) {
     return id != 0;
 }
 
-void ServiceClient::poll() {
+bool ServiceClient::poll() {
     const auto previousGeneration = _status.generation;
     _mailbox.readStatus(_status);
-    if (previousGeneration != _status.generation) {
+    bool changed = previousGeneration != _status.generation;
+    if (changed) {
         // Names and saved aliases belong to an identity. Drop the previous
         // publication immediately, but retain any accepted request until its
         // stale callback retires below.
@@ -230,6 +231,8 @@ void ServiceClient::poll() {
         }
         _mailbox.release(slot);
         if (request.generation != _status.generation) result.outcome = Outcome::Stale;
+        // Node pages follow announce floods; their screens refresh on their own clock.
+        changed |= callback && request.operation != Operation::Nodes;
         if (callback) callback(result, _scratch);
     }
     if (_noticeRevision != _status.noticeRevision) { _noticeRevision = _status.noticeRevision; tell(_status.notice); }
@@ -240,7 +243,7 @@ void ServiceClient::poll() {
         _rrcAlertRevision=_status.rrc.alertRevision;
         if(_rrcAlertRevision) tell("New hub message");
     }
-    if (!_mailbox.accepting() || _unhealthy) return;
+    if (!_mailbox.accepting() || _unhealthy) return changed;
     if (!_settingsPending && !_settingsQuery &&
         (_settingsRefresh || static_cast<int32_t>(_status.configRevision - _configRevision) > 0) &&
         uint32_t(millis() - _lastSettingsQuery) >= 1000) requestSettings();
@@ -248,6 +251,7 @@ void ServiceClient::poll() {
     if (!_identitiesPending && _identityRevision != _status.identityRevision) requestIdentities();
     requestHistory();
     requestConversationWindow();
+    return changed;
 }
 
 void ServiceClient::requestNodes() {

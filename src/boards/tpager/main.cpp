@@ -1302,7 +1302,9 @@ void loop() {
     if (serialPowerOffRequested.exchange(false, std::memory_order_acq_rel)) performPowerOff();
     if (serialBatteryRequested.exchange(false, std::memory_order_acq_rel)) powerMgr.printBatteryDiagnostics();
     serviceRunner.cooperativeTick();
-    serviceClient.poll();
+    static bool serviceRefreshPending = false;
+    static unsigned long lastUiUpdate = 0;
+    if (serviceClient.poll()) serviceRefreshPending = true;
     lvMessageView.pollRrc();
     if (homeAnnounceRequested && serviceClient.status().state == handheld::ServiceState::Running &&
         serviceClient.action(handheld::Operation::HomeReady)) homeAnnounceRequested = false;
@@ -1495,7 +1497,14 @@ void loop() {
             ui.lvStatusBar().setGPSFix(status.gpsFix);
 #endif
             ui.update();
+            serviceRefreshPending = false;
+            lastUiUpdate = millis();
         }
+    } else if (serviceRefreshPending && powerMgr.isScreenOn() && millis() - lastUiUpdate >= 30) {
+        // Service results show now, not at the next 100 ms tick; 30 ms bounds bursts.
+        serviceRefreshPending = false;
+        lastUiUpdate = millis();
+        ui.update();
     }
     yield();
 }
