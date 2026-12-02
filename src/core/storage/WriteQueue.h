@@ -68,7 +68,12 @@ private:
     void assertOwner() const;
     size_t capacity(uint8_t slot) const { return Budget::payloadCapacity(CompactProfile, slot); }
     Slot _slots[Budget::SlotCount];
-    uint8_t _payload[PayloadBytes] = {};
+#if STORAGE_ASYNC_WRITES
+    uint8_t _payloadBytes[PayloadBytes] = {};
+    uint8_t* _payload = _payloadBytes;
+#else
+    uint8_t* _payload = nullptr; // begin(): PSRAM where present, keeping the staging out of internal RAM
+#endif
     uint16_t _lengths[Budget::SlotCount] = {};
     uint16_t _resultCapacities[Budget::SlotCount] = {};
     void* _queue = nullptr;

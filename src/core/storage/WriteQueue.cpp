@@ -3,8 +3,12 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <new>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
 
 using namespace handheld::storage;
 
@@ -17,12 +21,24 @@ WriteQueue::~WriteQueue() {
     // here while its File/slot ownership may still be live.
     configASSERT(stopped() && _outstanding == 0);
     if (_queue) vQueueDelete(static_cast<QueueHandle_t>(_queue));
+#if !STORAGE_ASYNC_WRITES
+    free(_payload);
+#endif
 }
 
 bool WriteQueue::begin(Executor& executor, Execution execution) {
     assertOwner();
     if (execution > Execution::Deferred) return false;
     if (!finishStop()) return false;
+#if !STORAGE_ASYNC_WRITES
+    if (!_payload) {
+#ifdef ESP_PLATFORM
+        _payload = static_cast<uint8_t*>(heap_caps_calloc(1, PayloadBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#endif
+        if (!_payload) _payload = static_cast<uint8_t*>(calloc(1, PayloadBytes));
+        if (!_payload) return false;
+    }
+#endif
     _owner = xTaskGetCurrentTaskHandle();
     _executor = &executor;
     _execution = execution;
@@ -54,7 +70,7 @@ bool WriteQueue::adoptOwner() {
 }
 
 uint8_t* WriteQueue::payload(uint8_t slot) {
-    if (slot >= Budget::NormalSlots) return nullptr;
+    if (slot >= Budget::NormalSlots || !_payload) return nullptr;
     const size_t offset = CompactProfile ? slot * Budget::SmallPayload : slot * Budget::LargePayload;
     return _payload + offset;
 }
