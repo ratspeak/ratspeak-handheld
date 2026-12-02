@@ -5,9 +5,8 @@
 #include "Theme.h"
 #include "LvFailureDisplay.h"
 
-// Double-buffered 10-line strips in PSRAM for DMA flush
+// One 20-line strip: the flush is synchronous, so a second strip would sit idle in scarce internal DMA RAM.
 static lv_color_t* s_buf1 = nullptr;
-static lv_color_t* s_buf2 = nullptr;
 static LGFX_TPager* s_gfx = nullptr;
 
 static void lvgl_flush_cb(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* color_p) {
@@ -46,25 +45,19 @@ bool Display::beginLVGL() {
 
     lv_init();
 
-    // Allocate double-buffered 20-line strips in PSRAM (halves DMA flush ops per redraw)
     const uint32_t bufSize = Theme::SCREEN_W * 20;
     s_buf1 = (lv_color_t*)heap_caps_malloc(bufSize * sizeof(lv_color_t), MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    s_buf2 = (lv_color_t*)heap_caps_malloc(bufSize * sizeof(lv_color_t), MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
 
     // Fall back to PSRAM if DMA-capable memory not available
     if (!s_buf1) s_buf1 = (lv_color_t*)ps_malloc(bufSize * sizeof(lv_color_t));
-    if (!s_buf2) s_buf2 = (lv_color_t*)ps_malloc(bufSize * sizeof(lv_color_t));
 
-    if (!s_buf1 || !s_buf2) {
+    if (!s_buf1) {
         Serial.println("[LVGL] FATAL: buffer allocation failed!");
-        heap_caps_free(s_buf1);
-        heap_caps_free(s_buf2);
-        s_buf1 = s_buf2 = nullptr;
         return false;
     }
 
     static lv_disp_draw_buf_t draw_buf;
-    lv_disp_draw_buf_init(&draw_buf, s_buf1, s_buf2, bufSize);
+    lv_disp_draw_buf_init(&draw_buf, s_buf1, nullptr, bufSize);
 
     static lv_disp_drv_t disp_drv;
     lv_disp_drv_init(&disp_drv);
@@ -75,12 +68,11 @@ bool Display::beginLVGL() {
     if (!lv_disp_drv_register(&disp_drv)) {
         Serial.println("[LVGL] FATAL: display registration failed!");
         heap_caps_free(s_buf1);
-        heap_caps_free(s_buf2);
-        s_buf1 = s_buf2 = nullptr;
+        s_buf1 = nullptr;
         return false;
     }
 
-    Serial.printf("[LVGL] Display driver registered (%dx%d, double-buffered 20-line DMA)\n",
+    Serial.printf("[LVGL] Display driver registered (%dx%d, 20-line DMA strip)\n",
                   Theme::SCREEN_W, Theme::SCREEN_H);
     return true;
 }

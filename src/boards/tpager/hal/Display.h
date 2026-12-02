@@ -57,7 +57,7 @@ class Display {
 public:
     bool begin();
 
-    // Initialize LVGL display driver with double-buffered DMA flush
+    // Initialize LVGL display driver with a synchronous strip flush
     bool beginLVGL();
 
     // Backlight
