@@ -22,6 +22,8 @@ static_assert(std::is_nothrow_move_constructible<DiscoveredNode>::value &&
               std::is_nothrow_move_assignable<DiscoveredNode>::value,
               "Peer publication must not allocate after persistence or eviction");
 constexpr size_t ContactFileLimit = 32768; // Existing FlashStore/SDStore read limit.
+// A full cache of longest entries ("<32 hex>":"<35-byte name>",) must still load.
+static_assert(size_t(ANNOUNCE_MAX_NAME_CACHE) * 73 + 1 <= ContactFileLimit, "names.json would exceed its read limit");
 
 // One bounded read buffer, shared by all scalar parses in a pass. ArduinoJson
 // decodes strings/escapes; only the surrounding name-map punctuation is walked.
@@ -153,7 +155,7 @@ template<class Visit> bool readNames(File& file, Visit visit) {
 
 class NameCacheSource final : public handheld::storage::AtomicSource {
 public:
-    explicit NameCacheSource(const std::map<std::string, std::string, std::less<>>& names) : _names(names) {
+    explicit NameCacheSource(const NameCache& names) : _names(names) {
         struct Counter final : handheld::storage::ByteSink {
             size_t count = 0;
             size_t write(const uint8_t*, size_t size) override { count += size; return size; }
@@ -167,18 +169,19 @@ public:
         if (sink.write('{') != 1) return false;
         bool first = true;
         for (const auto& entry : _names) {
+            if (entry.name.empty()) continue;
             if (!first && sink.write(',') != 1) return false;
             first = false;
-            if (!scalar.set(entry.first) || serializeJson(scalar, sink) != measureJson(scalar) ||
-                sink.write(':') != 1) return false;
-            scalar.clear();
-            if (!scalar.set(entry.second) || serializeJson(scalar, sink) != measureJson(scalar)) return false;
+            char hex[33]; entry.hash.hex(hex);
+            if (sink.write('"') != 1 || sink.write(reinterpret_cast<const uint8_t*>(hex), 32) != 32 ||
+                sink.write('"') != 1 || sink.write(':') != 1) return false;
+            if (!scalar.set(entry.name.c_str()) || serializeJson(scalar, sink) != measureJson(scalar)) return false;
             scalar.clear();
         }
         return sink.write('}') == 1;
     }
 private:
-    const std::map<std::string, std::string, std::less<>>& _names;
+    const NameCache& _names;
     size_t _length = 0;
 };
 } // namespace
@@ -313,12 +316,6 @@ static std::string_view announcedName(const uint8_t* appData, size_t appLen, cha
     return sanitizeName(raw, clean);
 }
 
-static void hexOf(const uint8_t bytes[16], char (&out)[33]) {
-    static constexpr char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < 16; ++i) { out[2*i] = digits[bytes[i] >> 4]; out[2*i+1] = digits[bytes[i] & 15]; }
-    out[32] = 0;
-}
-
 AnnounceManager::AnnounceManager(const char* aspectFilter) {
     (void)aspectFilter;  // aspect filtering moved into the FFI announce bridge
     _nodes.reserve(MAX_NODES);
@@ -333,48 +330,81 @@ void AnnounceManager::setStorage(SDStore* sd, FlashStore* flash) {
     _sd = sd; _flash = flash;
 }
 
-bool AnnounceManager::cacheName(std::string_view hash, std::string_view name) {
-    auto found = _nameCache.find(hash);
-    if (found != _nameCache.end() && found->second == name) return true;
-    if (!handheld::config::Memory::admits(0)) return false;
+const CachedPeerName* AnnounceManager::cachedName(const uint8_t hash[16]) const {
+    const auto found = std::lower_bound(_names.begin(), _names.end(), hash, [](const CachedPeerName& entry, const uint8_t* key) {
+        return memcmp(entry.hash.bytes, key, 16) < 0;
+    });
+    return found != _names.end() && !memcmp(found->hash.bytes, hash, 16) ? &*found : nullptr;
+}
+
+CachedPeerName* AnnounceManager::cachedName(const uint8_t hash[16]) {
+    return const_cast<CachedPeerName*>(static_cast<const AnnounceManager*>(this)->cachedName(hash));
+}
+
+CachedPeerName* AnnounceManager::keepName(const uint8_t hash[16], uint8_t reason) {
+    if (auto* entry = cachedName(hash)) { entry->keep |= reason; return entry; }
     try {
-        if (found != _nameCache.end()) {
-            std::string prepared(name);
-            if (!handheld::config::Memory::admits(0)) return false;
-            found->second.swap(prepared);
-            return true;
+        if (_names.size() >= size_t(MAX_NAME_CACHE)) {
+            // Only an unverified legacy entry yields, and only to a contact or conversation.
+            const auto victim = std::find_if(_names.begin(), _names.end(), [](const CachedPeerName& e) { return !e.keep; });
+            if (!reason || victim == _names.end()) return nullptr;
+            if (!victim->name.empty()) _nameCacheWrites.changed();
+            _names.erase(victim);
         }
-        // Stage before evicting so allocation refusal cannot destroy the old
-        // cached name. Insertion leaves existing map iterators valid.
-        auto victim = _nameCache.end();
-        if (_nameCache.size() >= MAX_NAME_CACHE) {
-            victim = std::find_if(_nameCache.begin(), _nameCache.end(), [&](const auto& entry) {
-                return !findNodeByHex(entry.first);
-            });
-            if (victim == _nameCache.end()) return false;
+        if (_names.size() == _names.capacity()) {
+            const size_t grown = std::min<size_t>(MAX_NAME_CACHE, std::max<size_t>(8, _names.capacity() * 2));
+            if (!handheld::config::Memory::admits(handheld::config::Memory::charge(grown * sizeof(CachedPeerName))))
+                return nullptr;
+            _names.reserve(grown);
         }
-        auto inserted = _nameCache.emplace(std::string(hash), std::string(name));
-        if (!handheld::config::Memory::admits(0)) {
-            _nameCache.erase(inserted.first); return false;
-        }
-        if (victim != _nameCache.end()) _nameCache.erase(victim);
-        return true;
-    } catch (const std::bad_alloc&) { return false; }
+        CachedPeerName entry; entry.hash.assign(hash); entry.keep = reason;
+        const auto at = std::lower_bound(_names.begin(), _names.end(), hash, [](const CachedPeerName& e, const uint8_t* key) {
+            return memcmp(e.hash.bytes, key, 16) < 0;
+        });
+        return &*_names.insert(at, entry);
+    } catch (const std::bad_alloc&) { return nullptr; }
+}
+
+void AnnounceManager::releaseName(const uint8_t hash[16], uint8_t reason) {
+    auto* entry = cachedName(hash);
+    if (!entry || !(entry->keep & reason)) return;
+    entry->keep &= uint8_t(~reason);
+    if (entry->keep) return;
+    if (!entry->name.empty()) _nameCacheWrites.changed();
+    _names.erase(_names.begin() + (entry - _names.data()));
+}
+
+void AnnounceManager::setCachedName(CachedPeerName& entry, std::string_view name) {
+    if (name.empty() || entry.name == name) return;
+    entry.name = name;
+    _nameCacheWrites.changed();
+}
+
+// A node named by its own hash prefix has no display name to remember.
+static bool placeholderName(const DiscoveredNode& node) {
+    char hex[33]; node.hash.hex(hex);
+    return node.name.empty() || node.name == std::string_view(hex, 12);
+}
+
+void AnnounceManager::conversationChanged(const uint8_t peer[16], bool present) {
+    handheld::assertDeviceOwner();
+    if (!present) { releaseName(peer, CachedPeerName::Conversation); return; }
+    auto* entry = keepName(peer, CachedPeerName::Conversation);
+    const int index = findNodeIndex(peer, 16);
+    if (entry && index >= 0 && !placeholderName(_nodes[size_t(index)]))
+        setCachedName(*entry, _nodes[size_t(index)].name.view());
 }
 
 int AnnounceManager::findNodeIndex(const uint8_t* hash, size_t length) const {
-    for (size_t i = 0; i < _nodes.size(); ++i) {
-        const auto& candidate = _nodes[i].hash;
-        if (candidate.size() == length && (!length || !memcmp(candidate.data(), hash, length)))
-            return int(i);
-    }
+    if (length != 16) return -1;
+    for (size_t i = 0; i < _nodes.size(); ++i)
+        if (!memcmp(_nodes[i].hash.bytes, hash, 16)) return int(i);
     return -1;
 }
 
-int AnnounceManager::findNodeIndexHex(const std::string& hash) const {
+int AnnounceManager::findNodeIndexHex(std::string_view hash) const {
     // Preserve Bytes::assignHex's complete-pair parsing, including uppercase,
-    // a trailing odd nibble and stopping at the first non-hex pair. Live
-    // destination hashes are exactly 16 bytes; no temporary vector is needed.
+    // a trailing odd nibble and stopping at the first non-hex pair.
     const auto nibble = [](char c) -> int {
         if (c >= '0' && c <= '9') return c - '0';
         if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -382,13 +412,11 @@ int AnnounceManager::findNodeIndexHex(const std::string& hash) const {
         return -1;
     };
     uint8_t bytes[16]; size_t count = 0;
-    const char* text = hash.c_str();
-    while (text[0] && text[1]) {
-        const int high = nibble(text[0]), low = nibble(text[1]);
+    for (size_t i = 0; i + 1 < hash.size() && hash[i] && hash[i + 1]; i += 2) {
+        const int high = nibble(hash[i]), low = nibble(hash[i + 1]);
         if (high < 0 || low < 0) break;
         if (count == sizeof bytes) return -1;
         bytes[count++] = uint8_t((high << 4) | low);
-        text += 2;
     }
     return count == sizeof bytes ? findNodeIndex(bytes, count) : -1;
 }
@@ -404,83 +432,56 @@ void AnnounceManager::receivedAnnounceEvent(const uint8_t destHash[16], const ui
     }
     if (++_globalAnnounceCount > MAX_GLOBAL_ANNOUNCES_PER_SEC) return;
     if (ESP.getFreeHeap() < 25000) evictStale(300000);
+    // Flat records: refreshing or adding a peer allocates nothing. Only an
+    // already remembered contact/conversation name is updated, never added.
+    char clean[NameBytes];
+    const std::string_view name = announcedName(appData, appLen, clean);
+    PeerHash identity; identity.assign(identityHash);
     const int existing = findNodeIndex(destHash, 16);
     if (existing >= 0) {
         auto& node = _nodes[size_t(existing)];
         if (node.lastSeen && now >= node.lastSeen && now - node.lastSeen < ANNOUNCE_MIN_INTERVAL_MS) return;
-        // Liveness and RF data never depend on allocating another display name.
         node.lastSeen = now; node.hops = hops;
         if (rssi) node.rssi = rssi;
         if (snr) node.snr = snr;
+        const bool rename = !name.empty() && (placeholderName(node) || !node.saved || !HAS_CONTACT_RENAME) && node.name != name;
+        if (rename) node.name = name;
+        node.identity = identity;
+        if (rename && node.saved) _contactsDirty = true; // Contact records hold only hash and name.
+        if (auto* entry = cachedName(destHash); entry && !placeholderName(node)) setCachedName(*entry, node.name.view());
+        return;
     }
-    // Background display/cache growth must leave the same reserve as Settings.
-    // The protocol already owns the authenticated announce independently.
-    if (!handheld::config::Memory::admits(0)) return;
-    // Name and hex keys are staged on the stack. Refreshing a known peer with
-    // unchanged metadata allocates nothing, so retained blocks never migrate.
-    char clean[NameBytes], destHex[33], idHex[33];
-    const std::string_view name = announcedName(appData, appLen, clean);
-    hexOf(destHash, destHex); hexOf(identityHash, idHex);
-    const std::string_view destination(destHex, 32), identity(idHex, 32);
-    try {
-        // Optional names persist from loop(), coalescing bursts into one write.
-        const auto rememberName = [&] {
-            if (name.empty()) return;
-            const auto found = _nameCache.find(destination);
-            if ((found == _nameCache.end() || found->second != name) && cacheName(destination, name))
-                _nameCacheWrites.changed();
-        };
-        if (existing >= 0) {
-            auto& node = _nodes[size_t(existing)];
-            const bool unnamed = node.name.empty() ||
-                (node.name.size() == 12 && !memcmp(node.name.data(), destHex, 12));
-            rememberName();
-            const bool rename = !name.empty() && (unnamed || !node.saved || !HAS_CONTACT_RENAME) && node.name != name;
-            const bool rebind = node.identityHex != identity;
-            if (!rename && !rebind) return;
-            // Name and identity remain one prepared metadata publication.
-            std::string nextName(rename ? name : std::string_view()), nextIdentity(rebind ? identity : std::string_view());
-            if (!handheld::config::Memory::admits(0)) return;
-            if (rename) node.name.swap(nextName);
-            if (rebind) node.identityHex.swap(nextIdentity);
-            if (rename && node.saved) _contactsDirty = true; // Contact records hold only hash and name.
-            return;
-        }
 
-        // Prepare the entire replacement before evicting any live peer.
-        DiscoveredNode node;
-        node.hash = rs::Bytes(destHash, 16);
-        if (!name.empty()) node.name.assign(name.data(), name.size());
-        else {
-            const auto cached = _nameCache.find(destination);
-            if (cached != _nameCache.end() && !cached->second.empty()) node.name = cached->second;
-            else node.name.assign(destHex, 12);
-        }
-        node.identityHex.assign(identity.data(), identity.size());
-        node.lastSeen = now; node.hops = hops; node.rssi = rssi; node.snr = snr;
-        if (!handheld::config::Memory::admits(0)) return;
-        rememberName();
+    DiscoveredNode node;
+    node.hash.assign(destHash);
+    auto* entry = cachedName(destHash);
+    if (!name.empty()) node.name = name;
+    else if (entry && !entry->name.empty()) node.name = entry->name.view();
+    else { char hex[33]; node.hash.hex(hex); node.name = std::string_view(hex, 12); }
+    // A contact's chosen name outlives what the peer announces.
+    if (entry && !name.empty() && !(HAS_CONTACT_RENAME && (entry->keep & CachedPeerName::Contact) && !entry->name.empty()))
+        setCachedName(*entry, name);
+    node.identity = identity;
+    node.lastSeen = now; node.hops = hops; node.rssi = rssi; node.snr = snr;
+    if (_nodes.size() >= MAX_NODES) {
+        evictStale();
         if (_nodes.size() >= MAX_NODES) {
-            evictStale();
-            if (_nodes.size() >= MAX_NODES) {
-                uint8_t maxHops = 0; unsigned long oldest = ULONG_MAX; int victim = -1;
-                for (size_t i = 0; i < _nodes.size(); ++i) {
-                    if (_nodes[i].saved) continue;
-                    if (_nodes[i].hops > maxHops || (_nodes[i].hops == maxHops && _nodes[i].lastSeen < oldest)) {
-                        maxHops = _nodes[i].hops; oldest = _nodes[i].lastSeen; victim = int(i);
-                    }
+            uint8_t maxHops = 0; unsigned long oldest = ULONG_MAX; int victim = -1;
+            for (size_t i = 0; i < _nodes.size(); ++i) {
+                if (_nodes[i].saved) continue;
+                if (_nodes[i].hops > maxHops || (_nodes[i].hops == maxHops && _nodes[i].lastSeen < oldest)) {
+                    maxHops = _nodes[i].hops; oldest = _nodes[i].lastSeen; victim = int(i);
                 }
-                if (victim < 0) return;
-                if (size_t(victim) != _nodes.size() - 1) std::swap(_nodes[size_t(victim)], _nodes.back());
-                _nodes.pop_back();
             }
+            if (victim < 0) return;
+            if (size_t(victim) != _nodes.size() - 1) std::swap(_nodes[size_t(victim)], _nodes.back());
+            _nodes.pop_back();
         }
-        // Constructor reserves the bounded table. A move adds no heap allocation.
-        _nodes.push_back(std::move(node));
-        Serial.printf("[ANNOUNCE-RUST] new peer %s name=\"%s\" hops=%u\n", destHex, _nodes.back().name.c_str(), unsigned(hops));
-    } catch (const std::bad_alloc&) {
-        // A later announce may refresh metadata; existing peers remain usable.
     }
+    // The constructor reserves the bounded table.
+    _nodes.push_back(node);
+    char hex[33]; node.hash.hex(hex);
+    Serial.printf("[ANNOUNCE-RUST] new peer %s name=\"%s\" hops=%u\n", hex, node.name.c_str(), unsigned(hops));
 }
 
 void AnnounceManager::loop() {
@@ -522,7 +523,7 @@ const DiscoveredNode* AnnounceManager::findNode(const rs::Bytes& hash) const {
     return index >= 0 ? &_nodes[size_t(index)] : nullptr;
 }
 
-const DiscoveredNode* AnnounceManager::findNodeByHex(const std::string& hexHash) const {
+const DiscoveredNode* AnnounceManager::findNodeByHex(std::string_view hexHash) const {
     handheld::assertDeviceOwner();
     const int index = findNodeIndexHex(hexHash);
     if (index >= 0) return &_nodes[size_t(index)];
@@ -541,13 +542,18 @@ const DiscoveredNode* AnnounceManager::findNodeByHex(const std::string& hexHash)
     return nullptr;
 }
 
+void AnnounceManager::rememberContact(const DiscoveredNode& node) {
+    if (auto* entry = keepName(node.hash.data(), CachedPeerName::Contact); entry && !placeholderName(node))
+        setCachedName(*entry, node.name.view());
+}
+
 bool AnnounceManager::addManualContact(const std::string& hexHash, const std::string& name) {
     try {
         handheld::assertDeviceOwner();
-        rs::Bytes hash;
-        hash.assignHex(hexHash.c_str());
-        if (hash.size() != 16) return false;
-        std::string safeName = sanitizeName(name);
+        PeerHash hash;
+        if (!hash.assignHex(hexHash)) return false;
+        char clean[NameBytes];
+        const std::string_view safeName = sanitizeName(name, clean);
 
         const int existing = findNodeIndex(hash.data(), hash.size());
         if (existing >= 0) {
@@ -555,26 +561,24 @@ bool AnnounceManager::addManualContact(const std::string& hexHash, const std::st
             auto candidate = node;
             if (!safeName.empty()) candidate.name = safeName;
             candidate.saved = true;
-            if (!handheld::config::Memory::admits(0) || !saveContact(candidate)) return false;
-            node = std::move(candidate);
+            if (!saveContact(candidate)) return false;
+            node = candidate;
+            rememberContact(node);
             return true;
         }
 
         DiscoveredNode node;
         node.hash = hash;
-        if (!safeName.empty()) {
-            node.name = safeName;
-        } else {
-            auto cached = _nameCache.find(hexHash);
-            node.name = (cached != _nameCache.end() && !cached->second.empty())
-                ? cached->second
-                : hexHash.substr(0, 12);
-        }
+        const auto* cached = cachedName(hash.data());
+        if (!safeName.empty()) node.name = safeName;
+        else if (cached && !cached->name.empty()) node.name = cached->name.view();
+        else node.name = std::string_view(hexHash).substr(0, 12);
         node.lastSeen = millis();
         node.saved = true;
-        if (_nodes.size() >= MAX_NODES || !handheld::config::Memory::admits(0)) return false;
+        if (_nodes.size() >= MAX_NODES) return false;
         if (!saveContact(node)) return false;
-        _nodes.push_back(std::move(node));
+        _nodes.push_back(node);
+        rememberContact(node);
         return true;
     } catch (const std::bad_alloc&) { return false; }
 }
@@ -587,10 +591,7 @@ bool AnnounceManager::saveNode(const std::string& hexHash) {
             auto& node = _nodes[size_t(index)];
             if (!saveContact(node)) return false;
             node.saved = true;
-            // Always persist contact name to name cache
-            if (!node.name.empty()) {
-                if (cacheName(hexHash, node.name)) _nameCacheWrites.changed();
-            }
+            rememberContact(node);
             return true;
         }
         return false;
@@ -603,6 +604,7 @@ void AnnounceManager::unsaveNode(const std::string& hexHash) {
     if (index >= 0) {
         if (!removeContact(hexHash)) return;
         _nodes[size_t(index)].saved = false;
+        releaseName(_nodes[size_t(index)].hash.data(), CachedPeerName::Contact);
         Serial.printf("[ANNOUNCE] Removed contact: %s\n", _nodes[size_t(index)].name.c_str());
     }
 }
@@ -630,7 +632,7 @@ void AnnounceManager::clearTransientNodes() {
 void AnnounceManager::clearAll() {
     handheld::assertDeviceOwner();
     _nodes.clear();
-    _nameCache.clear();
+    _names.clear();
     _contactsDirty = false;
     closeContactMirrorDirectory();
     _contactMirrorsPending = _contactMirrorRetry = _contactMirrorWaiting = false;
@@ -725,7 +727,7 @@ bool AnnounceManager::saveContact(const DiscoveredNode& node) {
     try {
         handheld::assertDeviceOwner();
         JsonDocument doc;
-        doc["hash"] = node.hash.toHex(); doc["name"] = node.name;
+        doc["hash"] = node.hash.toHex(); doc["name"] = node.name.c_str();
         String json;
         if (doc.overflowed() || serializeJson(doc, json) != measureJson(doc)) return false;
         doc.clear(); // Release the JSON pool before the bounded mirror parser.
@@ -753,8 +755,8 @@ bool AnnounceManager::deleteContact(int nodeIdx) {
         if (nodeIdx < 0 || nodeIdx >= (int)_nodes.size()) return false;
         std::string hexHash = _nodes[nodeIdx].hash.toHex();
         if (!removeContact(hexHash)) return false;
-        _nameCache.erase(hexHash);
-        _nameCacheWrites.changed();
+        // A conversation with this peer keeps its name.
+        releaseName(_nodes[nodeIdx].hash.data(), CachedPeerName::Contact);
         _nodes.erase(_nodes.begin() + nodeIdx);
         Serial.printf("[ANNOUNCE] Deleted contact %.12s\n", hexHash.c_str());
         return true;
@@ -773,15 +775,14 @@ bool AnnounceManager::setContactName(const std::string& hexHash, const std::stri
         const int index = findNodeIndexHex(hexHash);
         if (index < 0) return false;
         auto& node = _nodes[size_t(index)];
-        std::string safeName = sanitizeName(name);
+        char clean[NameBytes];
+        const std::string_view safeName = sanitizeName(name, clean);
         auto candidate = node;
         if (!safeName.empty()) candidate.name = safeName;
         candidate.saved = true;
-        if (!handheld::config::Memory::admits(0) || !saveContact(candidate)) return false;
-        node = std::move(candidate);
-        if (!node.name.empty()) {
-            if (cacheName(hexHash, node.name)) _nameCacheWrites.changed();
-        }
+        if (!saveContact(candidate)) return false;
+        node = candidate;
+        rememberContact(node);
         return true;
     } catch (const std::bad_alloc&) { return false; }
 }
@@ -820,13 +821,15 @@ void AnnounceManager::loadContacts() {
             }
             _contactMirrorsPending = true;
             if (deleted) continue;
-            rs::Bytes hash; hash.assignHex(hexHash.c_str());
-            if (findNode(hash) || _nodes.size() >= MAX_NODES) continue;
+            PeerHash hash; hash.assignHex(hexHash);
+            // Contacts past the node limit still keep their remembered names.
+            if (auto* cached = keepName(hash.data(), CachedPeerName::Contact)) cached->name = safeName;
+            if (findNodeIndex(hash.data(), hash.size()) >= 0 || _nodes.size() >= MAX_NODES) continue;
             DiscoveredNode node;
             node.hash = hash;
-            node.name = safeName.empty() ? hexHash.substr(0, 12) : safeName;
+            node.name = safeName.empty() ? std::string_view(hexHash).substr(0, 12) : std::string_view(safeName);
             node.saved = true;
-            _nodes.push_back(std::move(node));
+            _nodes.push_back(node);
         }
         dir.close();
     };
@@ -857,15 +860,13 @@ bool AnnounceManager::flushPending() {
     return contacts && names;
 }
 
-std::string AnnounceManager::lookupName(const std::string& hexHash) const {
+std::string AnnounceManager::lookupName(std::string_view hexHash) const {
     handheld::assertDeviceOwner();
-    // Check live nodes first
     const DiscoveredNode* node = findNodeByHex(hexHash);
-    if (node && !node->name.empty()) return node->name;
-    // Fall back to cached names
-    auto it = _nameCache.find(hexHash);
-    if (it != _nameCache.end()) return it->second;
-    return "";
+    if (node && !node->name.empty()) return node->name.c_str();
+    PeerHash hash;
+    const auto* cached = hash.assignHex(hexHash) ? cachedName(hash.data()) : nullptr;
+    return cached ? cached->name.c_str() : "";
 }
 
 bool AnnounceManager::saveNameCache() {
@@ -879,7 +880,7 @@ bool AnnounceManager::saveNameCache() {
         _nameCacheWrites.require((_flash ? MirrorWriteState::Flash : 0) |
                                 (_sd && _sd->isReady() ? MirrorWriteState::SD : 0));
         if (ESP.getFreeHeap() < 20000) return false;
-        const NameCacheSource source(_nameCache);
+        const NameCacheSource source(_names);
         if (!source.length()) return false;
         if (_nameCacheWrites.needs(MirrorWriteState::Flash) && _flash)
             _nameCacheWrites.completed(MirrorWriteState::Flash,
@@ -894,18 +895,22 @@ bool AnnounceManager::saveNameCache() {
     } catch (const std::bad_alloc&) { return false; }
 }
 
-void AnnounceManager::loadNameCache() {
+void AnnounceManager::loadNameCache(const std::array<uint8_t, 16>* conversations, size_t count, bool complete) {
     try {
         handheld::assertDeviceOwner();
+        for (size_t i = 0; i < count; ++i)
+            if (!keepName(conversations[i].data(), CachedPeerName::Conversation)) complete = false;
         handheld::storage::StorageLease lease;
         if (!lease.held()) { _nameCachePersistenceBlocked = true; return; }
         File file;
+        bool fromFlash = false;
         if (_flash) {
             if (!_flash->isReady()) { _nameCachePersistenceBlocked = true; return; }
             const bool present = _flash->exists("/config/names.json") || _flash->exists("/config/names.json.bak");
             file = _flash->openFile("/config/names.json");
             if (!file) file = _flash->openFile("/config/names.json.bak");
             if (!file && present) { _nameCachePersistenceBlocked = true; return; }
+            fromFlash = file && file.size();
         }
         if ((!file || !file.size()) && _sd && _sd->isReady()) {
             const bool present = _sd->exists(SD_PATH_CONFIG_DIR "/names.json") || _sd->exists(SD_PATH_CONFIG_DIR "/names.json.bak");
@@ -920,16 +925,33 @@ void AnnounceManager::loadNameCache() {
         if (!readNames(file, [](const char*, JsonString) {})) {
             _nameCachePersistenceBlocked = true; file.close(); return;
         }
-        bool admitted = true;
-        const bool complete = readNames(file, [&](const char* hash, JsonString value) {
-            if (admitted) admitted = cacheName(hash, sanitizeName(std::string_view(value.c_str(), value.size())));
+        // Without the complete conversation list, unverified names stay until
+        // a later boot can tell strangers from conversation peers.
+        bool admitted = true; size_t pruned = 0;
+        const bool read = readNames(file, [&](const char* hex, JsonString value) {
+            PeerHash hash; hash.assignHex(std::string_view(hex, 32));
+            char clean[NameBytes];
+            const auto name = sanitizeName(std::string_view(value.c_str(), value.size()), clean);
+            auto* entry = cachedName(hash.data());
+            if (!entry && complete) { ++pruned; return; }
+            if (!entry && !(entry = keepName(hash.data(), 0))) { admitted = false; return; }
+            // The contact record's own name outranks a remembered one.
+            if (!(entry->keep & CachedPeerName::Contact) || entry->name.empty()) entry->name = name;
         });
+        const size_t loadedBytes = file.size();
         file.close();
         // A partial cache remains useful for display, but cannot replace its full
         // durable source. A subsequent successful reload or explicit clear resets it.
-        _nameCachePersistenceBlocked = !complete || !admitted;
+        _nameCachePersistenceBlocked = !read || !admitted;
         if (_nameCachePersistenceBlocked) return;
-        _nameCacheWrites.changed(); // Repair an older SD mirror from canonical flash.
-        Serial.printf("[ANNOUNCE] Name cache loaded (%d entries)\n", (int)_nameCache.size());
+        // Rewrite only to prune, restore flash from SD, or repair a differing mirror.
+        bool mirrorDiffers = false;
+        if (fromFlash && _sd && _sd->isReady()) {
+            File mirror = _sd->openFile(SD_PATH_CONFIG_DIR "/names.json");
+            mirrorDiffers = !mirror || mirror.size() != loadedBytes;
+            mirror.close();
+        }
+        if (pruned || !fromFlash || mirrorDiffers) _nameCacheWrites.changed();
+        Serial.printf("[ANNOUNCE] Name cache loaded (%d kept, %d pruned)\n", (int)_names.size(), (int)pruned);
     } catch (const std::bad_alloc&) { _nameCachePersistenceBlocked = true; }
 }

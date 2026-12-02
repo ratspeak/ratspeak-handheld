@@ -198,7 +198,7 @@ std::string MessagesScreen::peerLabel(const std::string& peer) const {
     std::string label;
     if (_am) {
         const auto* node = _am->findNodeByHex(peer);
-        if (node) label = node->name;
+        if (node) label = node->name.c_str();
         if (label.empty()) label = _am->lookupName(peer);
     }
     if (label.empty()) label = peer.size() >= 8 ? peer.substr(0, 4) + ":" + peer.substr(4, 4) : peer;
@@ -405,7 +405,7 @@ void MessagesScreen::render(M5Canvas& canvas) {
         std::string label;
         if (_am) {
             const DiscoveredNode* node = _am->findNodeByHex(_contextPeerHex);
-            if (node && !node->name.empty()) label = node->name;
+            if (node && !node->name.empty()) label = node->name.c_str();
             if (label.empty()) label = _am->lookupName(_contextPeerHex);
         }
         if (label.empty()) label = _contextPeerHex.substr(0, 8);

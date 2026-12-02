@@ -258,7 +258,7 @@ void MessageView::render(M5Canvas& canvas) {
 #endif
     if (_am) {
         const DiscoveredNode* node = _am->findNodeByHex(_peerHex);
-        if (node && !node->name.empty()) header = node->name;
+        if (node && !node->name.empty()) header = node->name.c_str();
         if (header.empty()) header = _am->lookupName(_peerHex);
     }
     if (header.empty()) {

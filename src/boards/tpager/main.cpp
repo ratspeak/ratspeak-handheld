@@ -761,7 +761,7 @@ void setup() {
     // (LVGL boot renders via lv_timer_handler in setProgress)
     // Discovery records lxmf.delivery announces only, so a peer's other aspects
     // (propagation, nomadnetwork.node) do not appear as duplicate entries.
-    if (!handheld::prepareDiscovery(protocolRuntime, sdStore, flash,
+    if (!handheld::prepareDiscovery(protocolRuntime, sdStore, flash, messageStore,
                                     userConfig.settings().displayName, announceManager)) {
         Serial.println("[BOOT] Discovery memory unavailable; restart to retry");
         lvBootScreen.showAllocationError("Memory unavailable\nRestart to retry");

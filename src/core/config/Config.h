@@ -47,7 +47,8 @@ inline constexpr char RATSPEAK_HUB_HOST[] = "rns.ratspeak.org";
 #define ANNOUNCE_MAX_NODES           RSDECK_MAX_NODES
 #endif
 #ifndef ANNOUNCE_MAX_NAME_CACHE
-#define ANNOUNCE_MAX_NAME_CACHE      300
+// Contacts plus conversation peers; strangers are never cached. names.json must stay under its 32 KB read limit.
+#define ANNOUNCE_MAX_NAME_CACHE      400
 #endif
 #ifndef ANNOUNCE_MAX_GLOBAL_PER_SEC
 #define ANNOUNCE_MAX_GLOBAL_PER_SEC  10

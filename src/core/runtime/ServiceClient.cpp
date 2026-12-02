@@ -1,5 +1,6 @@
 #include "ServiceClient.h"
 #include "storage/MessageRecord.h"
+#include "util/PsramJsonAllocator.h"
 #include <freertos/FreeRTOS.h>
 #if !defined(RSCARDPUTER)
 #include <cstring>
@@ -27,13 +28,17 @@ int NodeView::nodesOnlineSince(unsigned long age) const {
     int count = 0; for (const auto& node : _nodes) if (node.lastSeen && millis() >= node.lastSeen && millis() - node.lastSeen <= age) ++count;
     return count;
 }
-const DiscoveredNode* NodeView::findNodeByHex(const std::string& hex) const {
-    for (const auto& node : _nodes) if (!hex.empty() && node.hash.toHex().compare(0, hex.size(), hex) == 0) return &node;
+const DiscoveredNode* NodeView::findNodeByHex(std::string_view hex) const {
+    if (hex.empty() || hex.size() > 32) return nullptr;
+    for (const auto& node : _nodes) {
+        char text[33]; node.hash.hex(text);
+        if (!hex.compare(0, hex.size(), text, hex.size())) return &node;
+    }
     return nullptr;
 }
-std::string NodeView::lookupName(const std::string& hex) const {
+std::string NodeView::lookupName(std::string_view hex) const {
     const auto* node = findNodeByHex(hex);
-    return node ? node->name : std::string();
+    return node ? node->name.c_str() : std::string();
 }
 bool NodeView::saveNode(const std::string& hex) { return _client.action(Operation::SaveContact, hex) != 0; }
 bool NodeView::unsaveNode(const std::string& hex) { return deleteContactByHex(hex); }
@@ -259,13 +264,13 @@ void ServiceClient::requestNodes() {
     if (!_nodeOffset) _nodeStaging.clear();
     _nodesPending = submit(request, "", 4096, [this](const Result& result, const char* data) {
         _nodesPending = false;
-        JsonDocument doc;
+        JsonDocument doc(PsramJsonAllocator::instance());
         if (result.outcome != Outcome::Ok || deserializeJson(doc, data)) { _nodeOffset = 0; return; }
         for (JsonObject row : doc.as<JsonArray>()) {
             DiscoveredNode node; node.hash.assignHex(row["hash"] | ""); node.name = row["name"] | "";
-            node.identityHex = row["identity"] | ""; node.rssi = row["rssi"]; node.snr = row["snr"];
+            node.identity.assignHex(row["identity"] | ""); node.rssi = row["rssi"]; node.snr = row["snr"];
             node.hops = row["hops"]; node.lastSeen = row["seen"]; node.saved = row["saved"];
-            _nodeStaging.push_back(std::move(node));
+            _nodeStaging.push_back(node);
         }
         _nodeCursorRevision = result.revision;
         if (result.more) _nodeOffset = result.next;

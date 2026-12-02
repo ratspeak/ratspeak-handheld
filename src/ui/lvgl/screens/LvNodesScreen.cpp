@@ -10,16 +10,12 @@
 #include <algorithm>
 #include <climits>
 #include "fonts/fonts.h"
+#include "ui/PeerAge.h"
 
 namespace {
 
-unsigned long nodeAgeMs(const DiscoveredNode& node, unsigned long now) {
-    if (node.lastSeen == 0 || now < node.lastSeen) return ULONG_MAX;
-    return now - node.lastSeen;
-}
-
 std::string displayNameFor(const DiscoveredNode& node) {
-    if (!node.name.empty()) return node.name;
+    if (!node.name.empty()) return node.name.c_str();
     std::string hex = node.hash.toHex();
     return hex.substr(0, 12);
 }
@@ -29,26 +25,8 @@ std::string identityLineFor(const DiscoveredNode& node) {
     return "ID: " + hex;
 }
 
-std::string compactAge(unsigned long ageMs) {
-    if (ageMs == ULONG_MAX) return "old";
-    if (ageMs < 5000) return "now";
-
-    unsigned long sec = ageMs / 1000;
-    char buf[12];
-    if (sec < 60) {
-        snprintf(buf, sizeof(buf), "%lus", sec);
-    } else if (sec < 3600) {
-        snprintf(buf, sizeof(buf), "%lum", sec / 60);
-    } else if (sec < 86400) {
-        snprintf(buf, sizeof(buf), "%luh", sec / 3600);
-    } else {
-        snprintf(buf, sizeof(buf), "%lud", sec / 86400);
-    }
-    return buf;
-}
-
-std::string peerMetaFor(const DiscoveredNode& node, unsigned long ageMs, bool devMode) {
-    std::string meta = compactAge(ageMs);
+std::string peerMetaFor(const DiscoveredNode& node, unsigned long now, bool devMode) {
+    std::string meta = handheld::peerAgeLabel(handheld::peerAge(node.lastSeen, now));
     if (devMode && node.rssi != 0) {
         char buf[14];
         snprintf(buf, sizeof(buf), " %ddB", node.rssi);
@@ -407,7 +385,7 @@ void LvNodesScreen::bindRows() {
         const auto name = node ? displayNameFor(*node) : row.hex.substr(0, 12);
         if (row.nameText != name) { row.nameText = name; lv_label_set_text(row.name, name.c_str()); }
         LvSet::textColor(row.name, node && node->saved ? Theme::ACCENT : Theme::PRIMARY);
-        LvSet::text(row.meta, node ? peerMetaFor(*node, nodeAgeMs(*node, millis()), _cfg && _cfg->settings().devMode).c_str() : "unavailable");
+        LvSet::text(row.meta, node ? peerMetaFor(*node, millis(), _cfg && _cfg->settings().devMode).c_str() : "unavailable");
     }
     focusSelection();
     _bindingRows = false;
@@ -446,7 +424,7 @@ void LvNodesScreen::scrollToSelection() {
 }
 
 std::string LvNodesScreen::getFocusedNodeHex() const {
-    return _peers.selectedHash();
+    return std::string(_peers.selectedHash());
 }
 
 // --- Action modal helpers ---
@@ -463,13 +441,12 @@ void LvNodesScreen::updateOverlayDetails(const char* title) {
     }
 
     const auto& node = *nodePtr;
-    unsigned long age = nodeAgeMs(node, millis());
     bool devMode = _cfg && _cfg->settings().devMode;
 
     std::string heading = title ? title : displayNameFor(node);
     std::string identity = identityLineFor(node);
     std::string details = node.saved ? "Saved contact / " : "Peer / ";
-    details += peerMetaFor(node, age, devMode);
+    details += peerMetaFor(node, millis(), devMode);
 
     lv_obj_set_style_text_color(_overlayTitle, lv_color_hex(node.saved ? Theme::ACCENT : Theme::PRIMARY), 0);
     lv_obj_set_style_text_color(_overlayReach, lv_color_hex(Theme::TEXT_SECONDARY), 0);
@@ -688,7 +665,7 @@ bool LvNodesScreen::handleKey(const KeyEvent& event) {
         return true;
     }
     if (event.enter) {
-        if (!_peers.selectedHash().empty()) showActionMenu(_peers.selectedHash());
+        if (!_peers.selectedHash().empty()) showActionMenu(std::string(_peers.selectedHash()));
         return true;
     }
     return false;

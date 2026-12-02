@@ -11,6 +11,8 @@
 #include "TaskOwner.h"
 #if !defined(RSCARDPUTER)
 #include "util/Bytes.h"
+#include "ui/PeerAge.h"
+#include "util/PsramJsonAllocator.h"
 #include "config/Timezones.h"
 #include "storage/MessageRecord.h"
 #include "storage/StorageLease.h"
@@ -361,13 +363,14 @@ void DeviceService::refreshStatus() {
         const auto* bytes = static_cast<const uint8_t*>(data);
         for (size_t i = 0; i < length; ++i) fingerprint = (fingerprint ^ bytes[i]) * 16777619u;
     };
+    // Ages publish only as coarse buckets, and last-packet RSSI/SNR ride along
+    // with the next list change: a re-announce alone never resends the list.
     if (_nodes) for (const auto& node : _nodes->nodes()) {
+        const auto age = peerAge(node.lastSeen, _lastStatus);
         fingerprintBytes(node.hash.data(), node.hash.size());
         fingerprintBytes(node.name.c_str(), node.name.size() + 1);
-        fingerprintBytes(node.identityHex.c_str(), node.identityHex.size() + 1);
-        fingerprintBytes(&node.lastSeen, sizeof(node.lastSeen));
-        fingerprintBytes(&node.rssi, sizeof(node.rssi));
-        fingerprintBytes(&node.snr, sizeof(node.snr));
+        fingerprintBytes(node.identity.data(), node.identity.size());
+        fingerprintBytes(&age, sizeof(age));
         fingerprintBytes(&node.hops, sizeof(node.hops));
         fingerprintBytes(&node.saved, sizeof(node.saved));
     }
@@ -668,7 +671,7 @@ void DeviceService::execute(uint8_t slot) {
             _nodeCopyCount = 0;
             if (_nodes) for (const auto& node : _nodes->nodes()) {
                 if (_nodeCopyCount == ANNOUNCE_MAX_NODES) break;
-                if (node.hash.size() == 16) memcpy(_nodeCopyKeys[_nodeCopyCount++], node.hash.data(), 16);
+                memcpy(_nodeCopyKeys[_nodeCopyCount++], node.hash.data(), 16);
             }
             _nodeCopyRevision = _status.nodeRevision;
             _nodeCopyGeneration = _status.generation;
@@ -676,18 +679,19 @@ void DeviceService::execute(uint8_t slot) {
                    request.offset >= _nodeCopyCount) {
             complete(slot, Outcome::Stale); break;
         }
-        JsonDocument doc; auto rows = doc.to<JsonArray>();
+        JsonDocument doc(PsramJsonAllocator::instance()); auto rows = doc.to<JsonArray>();
         const size_t end = std::min(_nodeCopyCount, size_t(request.offset) + 8);
         for (size_t i = request.offset; _nodes && i < end; ++i) {
             // A compacted/evicted entry must never resolve to another peer.
             // Missing keys are omitted; new keys arrive on the next transfer.
             const auto& nodes = _nodes->nodes();
             auto found = std::find_if(nodes.begin(), nodes.end(), [&](const DiscoveredNode& node) {
-                return node.hash.size() == 16 && !memcmp(node.hash.data(), _nodeCopyKeys[i], 16);
+                return !memcmp(node.hash.data(), _nodeCopyKeys[i], 16);
             });
             if (found == nodes.end()) continue;
             const auto& node = *found; auto row = rows.add<JsonObject>();
-            row["hash"] = node.hash.toHex(); row["name"] = node.name; row["identity"] = node.identityHex;
+            char hash[33], identity[33]; node.hash.hex(hash); node.identity.hex(identity);
+            row["hash"] = hash; row["name"] = node.name.c_str(); row["identity"] = node.identity.empty() ? "" : identity;
             row["rssi"] = node.rssi; row["snr"] = node.snr; row["hops"] = node.hops;
             row["seen"] = node.lastSeen; row["saved"] = node.saved;
         }

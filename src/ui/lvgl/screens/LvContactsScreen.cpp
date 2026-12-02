@@ -8,6 +8,7 @@
 #include <Arduino.h>
 #include <algorithm>
 #include <climits>
+#include "ui/PeerAge.h"
 #include "fonts/fonts.h"
 
 namespace {
@@ -16,13 +17,8 @@ constexpr int kContactRowH = 38;
 constexpr int kContactAvatar = 32;
 constexpr int kContactTextX = 48;
 
-unsigned long nodeAgeMs(const DiscoveredNode& node, unsigned long now) {
-    if (node.lastSeen == 0 || now < node.lastSeen) return ULONG_MAX;
-    return now - node.lastSeen;
-}
-
 std::string displayNameFor(const DiscoveredNode& node) {
-    if (!node.name.empty()) return node.name;
+    if (!node.name.empty()) return node.name.c_str();
     std::string hex = node.hash.toHex();
     return hex.substr(0, 12);
 }
@@ -32,26 +28,8 @@ std::string identityLineFor(const DiscoveredNode& node) {
     return "ID: " + hex;
 }
 
-std::string compactAge(unsigned long ageMs) {
-    if (ageMs == ULONG_MAX) return "old";
-    if (ageMs < 5000) return "now";
-
-    unsigned long sec = ageMs / 1000;
-    char buf[12];
-    if (sec < 60) {
-        snprintf(buf, sizeof(buf), "%lus", sec);
-    } else if (sec < 3600) {
-        snprintf(buf, sizeof(buf), "%lum", sec / 60);
-    } else if (sec < 86400) {
-        snprintf(buf, sizeof(buf), "%luh", sec / 3600);
-    } else {
-        snprintf(buf, sizeof(buf), "%lud", sec / 86400);
-    }
-    return buf;
-}
-
-std::string contactMetaFor(unsigned long ageMs) {
-    return compactAge(ageMs);
+const char* contactMetaFor(const DiscoveredNode& node, unsigned long now) {
+    return handheld::peerAgeLabel(handheld::peerAge(node.lastSeen, now));
 }
 
 lv_obj_t* createEmptyState(lv_obj_t* parent) {
@@ -157,7 +135,7 @@ void LvContactsScreen::updateAges(unsigned long now) {
     const auto& nodes = _am->nodes();
     for (size_t i = 0; i < _ageLabels.size(); ++i) {
         const int node = _contactNodes[i];
-        if (node < (int)nodes.size()) LvSet::text(_ageLabels[i], contactMetaFor(nodeAgeMs(nodes[node], now)).c_str());
+        if (node < (int)nodes.size()) LvSet::text(_ageLabels[i], contactMetaFor(nodes[node], now));
     }
 }
 
@@ -241,7 +219,6 @@ void LvContactsScreen::rebuildList(const std::vector<Contact>& contacts) {
         _contactHexes.push_back(contact.hex);
         _contactNames.push_back(contact.name);
         _contactNodes.push_back(contact.node);
-        unsigned long age = nodeAgeMs(node, now);
 
         lv_obj_t* row = lv_obj_create(_list);
         lv_obj_set_size(row, Theme::CONTENT_W, kContactRowH);
@@ -288,8 +265,7 @@ void LvContactsScreen::rebuildList(const std::vector<Contact>& contacts) {
         lv_obj_set_style_text_align(metaLbl, LV_TEXT_ALIGN_RIGHT, 0);
         lv_label_set_long_mode(metaLbl, LV_LABEL_LONG_CLIP);
         lv_obj_set_width(metaLbl, 64);
-        std::string meta = contactMetaFor(age);
-        lv_label_set_text(metaLbl, meta.c_str());
+        lv_label_set_text(metaLbl, contactMetaFor(node, now));
         lv_obj_set_pos(metaLbl, Theme::CONTENT_W - 72, 5);
         _ageLabels.push_back(metaLbl);
 

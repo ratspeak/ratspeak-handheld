@@ -57,7 +57,7 @@
 #define LEGACY_MSG_FILENAME_MIGRATION 1     // Pre-2.0 filenames; scan every available medium at boot
 #define LEGACY_GPS_LOC_MIGRATION     1      // Donor v2.0.3 wrote gps_loc
 #define ANNOUNCE_MAX_NODES           50
-#define ANNOUNCE_MAX_NAME_CACHE      60
+#define ANNOUNCE_MAX_NAME_CACHE      100    // Contacts plus conversations; 53 B each, internal
 #define ANNOUNCE_MAX_GLOBAL_PER_SEC  8
 #define RSDECK_MAX_MESSAGES_PER_CONV 5000   // High per-conversation cap matching donor storage scale
 

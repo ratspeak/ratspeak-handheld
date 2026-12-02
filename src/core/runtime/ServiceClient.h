@@ -17,13 +17,13 @@ class ServiceClient;
 class NodeView {
 public:
     explicit NodeView(ServiceClient& client) : _client(client) {}
-    const std::vector<DiscoveredNode>& nodes() const { return _nodes; }
+    const NodeList& nodes() const { return _nodes; }
     // Revision of the fully copied list, which may lag the backend Status.
     uint32_t revision() const { return _revision; }
     int nodeCount() const { return _nodes.size(); }
     int nodesOnlineSince(unsigned long age) const;
-    const DiscoveredNode* findNodeByHex(const std::string& hex) const;
-    std::string lookupName(const std::string& hex) const;
+    const DiscoveredNode* findNodeByHex(std::string_view hex) const;
+    std::string lookupName(std::string_view hex) const;
     bool saveNode(const std::string& hex);
     bool unsaveNode(const std::string& hex);
     bool deleteContactByHex(const std::string& hex);
@@ -32,7 +32,7 @@ public:
 private:
     friend class ServiceClient;
     ServiceClient& _client;
-    std::vector<DiscoveredNode> _nodes;
+    NodeList _nodes;
     uint32_t _revision = 0;
 };
 
@@ -162,7 +162,7 @@ private:
     bool _unhealthy = false;
     uint32_t _nodeCursorRevision = 0, _nodeOffset = 0;
     bool _nodesPending = false;
-    std::vector<DiscoveredNode> _nodeStaging;
+    NodeList _nodeStaging;
     uint32_t _identityRevision = 0;
     bool _identitiesPending = false;
     std::vector<IdentitySlot> _identities;

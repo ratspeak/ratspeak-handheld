@@ -733,7 +733,7 @@ void setup() {
     ui.render();
     // Discovery records lxmf.delivery announces only, so a peer's other aspects
     // (propagation, nomadnetwork.node) do not appear as duplicate entries.
-    if (!handheld::prepareDiscovery(protocolRuntime, sdStore, flash,
+    if (!handheld::prepareDiscovery(protocolRuntime, sdStore, flash, messageStore,
                                     userConfig.settings().displayName, announceManager)) {
         Serial.println("[BOOT] Discovery memory unavailable; restart to retry");
         M5.Display.fillScreen(TFT_BLACK);

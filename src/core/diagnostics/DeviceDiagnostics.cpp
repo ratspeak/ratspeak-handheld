@@ -197,11 +197,10 @@ bool DeviceDiagnostics::selectDiagnosticPeer(const char* explicitArg, rs::Bytes&
 
     const std::string localHex = backend->destinationHashHex().c_str();
     for (const auto& node : announceManager->nodes()) {
-        if (node.hash.size() != 16) continue;
         const std::string nodeHex = node.hash.toHex();
         if (nodeHex == localHex) continue;
-        destHash = node.hash;
-        label = node.name.empty() ? nodeHex : (node.name + " " + nodeHex);
+        destHash = rs::Bytes(node.hash.data(), node.hash.size());
+        label = node.name.empty() ? nodeHex : (std::string(node.name.c_str()) + " " + nodeHex);
         return true;
     }
 

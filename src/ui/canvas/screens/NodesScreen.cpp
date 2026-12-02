@@ -1,5 +1,6 @@
 #include "NodesScreen.h"
 #include "Theme.h"
+#include "ui/PeerAge.h"
 #include <algorithm>
 
 void NodesScreen::onEnter() {
@@ -34,23 +35,16 @@ static std::string truncUTF8(const std::string& name, size_t maxChars) {
 
 // Helper: format a node line
 static void formatNodeLine(char* line, size_t lineSize, const DiscoveredNode& node) {
-    std::string displayName = truncUTF8(node.name.empty() ? node.hash.toHex().substr(0, 12) : node.name, 18);
+    std::string displayName = truncUTF8(node.name.empty() ? node.hash.toHex().substr(0, 12) : std::string(node.name.c_str()), 18);
     if (node.lastSeen == 0) {
         snprintf(line, lineSize, "%-20s saved", displayName.c_str());
         return;
     }
-    unsigned long ago = (millis() - node.lastSeen) / 1000;
-    if (ago < 60) {
-        if (node.hops < 128)
-            snprintf(line, lineSize, "%-20s %3lus %dhop", displayName.c_str(), ago, node.hops);
-        else
-            snprintf(line, lineSize, "%-20s %3lus", displayName.c_str(), ago);
-    } else {
-        if (node.hops < 128)
-            snprintf(line, lineSize, "%-20s %3lum %dhop", displayName.c_str(), ago / 60, node.hops);
-        else
-            snprintf(line, lineSize, "%-20s %3lum", displayName.c_str(), ago / 60);
-    }
+    const char* age = handheld::peerAgeLabel(handheld::peerAge(node.lastSeen, millis()));
+    if (node.hops < 128)
+        snprintf(line, lineSize, "%-20s %s %dhop", displayName.c_str(), age, node.hops);
+    else
+        snprintf(line, lineSize, "%-20s %s", displayName.c_str(), age);
 }
 
 // Helper: staleness color for a node
@@ -80,7 +74,7 @@ void NodesScreen::showActionMenu(int nodeIdx) {
     const DiscoveredNode* node = _announces->findNode(hash);
 
     if (node) {
-        _selectedNodeName = node->name;
+        _selectedNodeName = node->name.c_str();
         _selectedNodeSaved = node->saved;
     } else {
         // Node was evicted — use name from the list item text, mark as not saved
@@ -194,7 +188,7 @@ void NodesScreen::render(M5Canvas& canvas) {
                 const auto* node = _announces->findNodeByHex(_peers.hash(i));
                 char line[128];
                 if (node) formatNodeLine(line, sizeof(line), *node);
-                else snprintf(line, sizeof(line), "%.12s unavailable", _peers.hash(i).c_str());
+                else snprintf(line, sizeof(line), "%.12s unavailable", _peers.hash(i).data());
                 const auto color = node ? (node->saved ? Theme::ACCENT : stalenessColor(*node)) : Theme::MUTED;
                 const int rowY = y + int(i - begin) * Theme::LIST_ROW_H;
                 if (i + 1 < end && i != _peers.selected())
