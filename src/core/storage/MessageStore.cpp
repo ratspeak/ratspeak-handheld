@@ -72,8 +72,13 @@ bool MessageStore::begin(FlashStore* flash, SDStore* sd, bool externalStorageEna
 }
 
 MessageStore::BootResult MessageStore::beginForBoot(FlashStore* flash, SDStore* sd, bool externalStorageEnabled) {
-    _cardPending = false;
-    if (begin(flash, sd, externalStorageEnabled)) return BootResult::Ready;
+    _cardPending = false; _conversationsComplete = false;
+    if (begin(flash, sd, externalStorageEnabled)) {
+        // A missing card, or a disabled one still holding messages, hides conversations.
+        const bool cardReady = sd && sd->isReady();
+        _conversationsComplete = externalStorageEnabled ? cardReady : !(cardReady && sd->exists(SD_PATH_MESSAGES));
+        return BootResult::Ready;
+    }
     // Without the card, a legacy item's conflict with its card copy is unprovable.
     if (!externalStorageEnabled || !sd || !sd->isReady() || !begin(flash, sd, false, false)) return BootResult::Failed;
     _cardPending = true;

@@ -108,7 +108,17 @@ public:
     void releaseStartupSeeds() {
         _startupRecentMessageIds.clear();
         _startupRecentMessageIds.shrink_to_fit();
+        _startupConversations.clear();
+        _startupConversations.shrink_to_fit();
     }
+    // Every peer the boot scan found a conversation for, until releaseStartupSeeds().
+    const std::vector<std::array<uint8_t, 16>>& startupConversations() const { return _startupConversations; }
+    // False when stored conversations may exist that this boot could not list.
+    bool conversationsComplete() const { return _conversationsComplete; }
+    // Owner-task notice of a conversation's creation or deletion. Reclaim may
+    // retire conversations without notice; the next complete boot settles them.
+    using ConversationHook = void (*)(void* context, const uint8_t peer[16], bool present);
+    void setConversationHook(ConversationHook hook, void* context) { _conversationHook = hook; _conversationContext = context; }
     bool markConversationRead(const std::string& peerHex);
     bool updateMessageStatus(const std::string& peerHex, double timestamp, bool incoming, LXMFStatus newStatus);
     bool updateMessageStatusByCounter(const std::string& peerHex, uint32_t counter, bool incoming, LXMFStatus newStatus);
@@ -137,6 +147,10 @@ private:
     SDStore* _sd = nullptr;
     bool _externalStorageEnabled = false;
     std::vector<std::string> _startupRecentMessageIds;
+    std::vector<std::array<uint8_t, 16>> _startupConversations;
+    ConversationHook _conversationHook = nullptr;
+    void* _conversationContext = nullptr;
+    bool _conversationsComplete = false;
     // Boot-seed collection bounds (consumers take <=100 ids / <=queue-cap pending)
     static constexpr size_t STARTUP_RECENT_CAP = 128;
     WriteQueue _writeQueue;

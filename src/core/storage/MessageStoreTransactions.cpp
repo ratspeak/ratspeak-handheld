@@ -371,6 +371,14 @@ void MessageStore::settle(const Request& request, const Result& result) noexcept
          request.operation == Operation::MemoPromote || request.operation==Operation::RetainAudio ||
          request.operation == Operation::Reclaim) &&
         _historyRevision < UINT32_MAX) ++_historyRevision;
+    // Name-cache membership only; the hook absorbs its own allocation refusal.
+    if (_conversationHook) {
+        if (request.operation == Operation::CreateIncoming || request.operation == Operation::CreateOutgoing)
+            _conversationHook(_conversationContext, request.key.peer, true);
+        else if (result.conversationDelta < 0 &&
+                 (request.operation == Operation::DeleteConversation || request.operation == Operation::DeleteRecord))
+            _conversationHook(_conversationContext, request.key.peer, false);
+    }
     // A reclaim pass can retire several conversations at once.
     if (result.conversationDelta > 0)
         _totalConversations += std::min<uint32_t>(uint32_t(result.conversationDelta), UINT32_MAX - _totalConversations);
