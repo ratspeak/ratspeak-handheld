@@ -70,7 +70,7 @@ private:
     lv_obj_t* _nicknameLbl = nullptr;
     lv_obj_t* _nicknameHint = nullptr;
     static constexpr int RowHeight = 36;
-    static constexpr int ViewportHeight = Theme::CONTENT_H - 19;
+    static constexpr int ViewportHeight = Theme::CONTENT_H;
     // Partial first/last rows, one overscan each side, and one pinned press.
     static constexpr size_t RowPoolSize = (ViewportHeight + RowHeight - 1) / RowHeight + 4;
     handheld::PeerList _peers;
@@ -85,7 +85,6 @@ private:
         const DiscoveredNode* node = nullptr;
     };
     std::array<Row, RowPoolSize> _rows;
-    lv_obj_t* _caption = nullptr;
     lv_obj_t* _extent = nullptr;
     lv_obj_t* _pressedRow = nullptr;
     std::string _pressedHex;

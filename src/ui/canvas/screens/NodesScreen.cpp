@@ -167,7 +167,7 @@ void NodesScreen::render(M5Canvas& canvas) {
         Theme::useUiFont(canvas);
         canvas.setTextColor(Theme::ACCENT);
         canvas.setCursor(8, y + 2);
-        canvas.printf("%u peers", unsigned(_peers.total()));
+        canvas.print("Peers");
 
         canvas.drawFastHLine(0, y + headerH, Theme::SCREEN_W, Theme::DIVIDER);
         y += headerH + 2;

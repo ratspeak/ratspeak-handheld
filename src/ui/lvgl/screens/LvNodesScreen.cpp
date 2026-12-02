@@ -82,7 +82,7 @@ void LvNodesScreen::createUI(lv_obj_t* parent) {
     _emptyState = createEmptyState(parent);
 
     _list = lv_obj_create(parent);
-    lv_obj_set_pos(_list, 0, 19);
+    lv_obj_set_pos(_list, 0, 0);
     lv_obj_set_size(_list, Theme::CONTENT_W, ViewportHeight);
     lv_obj_add_style(_list, LvTheme::styleList(), 0);
     lv_obj_set_scroll_dir(_list, LV_DIR_VER);
@@ -106,10 +106,6 @@ void LvNodesScreen::createUI(lv_obj_t* parent) {
     lv_obj_clear_flag(_extent, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(_list, LV_OBJ_FLAG_HIDDEN);
 
-    _caption = lv_label_create(parent);
-    lv_obj_set_pos(_caption, 8, 2);
-    lv_obj_set_style_text_font(_caption, &lv_font_rsdeck_10, 0);
-    lv_obj_set_style_text_color(_caption, lv_color_hex(Theme::TEXT_SECONDARY), 0);
     for (size_t i = 0; i < _rows.size(); ++i) {
         auto& row = _rows[i];
         row.box = lv_obj_create(_list);
@@ -282,7 +278,7 @@ void LvNodesScreen::destroyUI() {
     for (int i = 0; i < 3; i++) { _menuBtns[i] = nullptr; _menuLabels[i] = nullptr; }
     _overlayTitle = nullptr; _overlayMeta = nullptr; _overlayReach = nullptr;
     _nicknameBox = nullptr; _nicknameLbl = nullptr; _nicknameHint = nullptr;
-    _list = nullptr; _emptyState = nullptr; _caption = nullptr;
+    _list = nullptr; _emptyState = nullptr;
     _extent = nullptr; _pressedRow = nullptr; _pressedHex.clear();
     _rows = {}; _peers.reset(); _synced = false;
     LvScreen::destroyUI();
@@ -342,9 +338,6 @@ void LvNodesScreen::rebuildList() {
     lv_obj_update_layout(_list);
     lv_obj_scroll_to_y(_list, _peers.scrollY(), LV_ANIM_OFF);
     _bindingRows = false;
-    char caption[32];
-    snprintf(caption, sizeof(caption), "%u peers", unsigned(_peers.total()));
-    LvSet::text(_caption, caption);
     LvSet::hidden(_emptyState, _peers.total() != 0);
     LvSet::hidden(_list, _peers.total() == 0);
     bindRows();
