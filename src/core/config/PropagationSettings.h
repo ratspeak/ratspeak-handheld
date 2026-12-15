@@ -28,7 +28,7 @@ inline const char* syncLabel(SyncStatus status) {
     case SyncStatus::Saving: return "SAVING";
     case SyncStatus::Purging: return "PURGING";
     case SyncStatus::Complete: return "SYNC COMPLETE";
-    case SyncStatus::Unavailable: return "PROP UNAVAILABLE";
+    case SyncStatus::Unavailable: return "UNAVAILABLE";
     case SyncStatus::Unsupported: return "REPLY UNSUPPORTED";
     case SyncStatus::Invalid: return "INVALID REPLY";
     case SyncStatus::StorageError: return "STORAGE ERROR";

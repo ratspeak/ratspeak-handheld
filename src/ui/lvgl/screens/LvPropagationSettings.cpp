@@ -17,17 +17,17 @@ void LvSettingsScreen::onExit() {
 void LvSettingsScreen::buildPropagationItems(int& idx) {
     auto& settings = _cfg->settings().propagation;
     const int start = idx; _propCategory = int(_categories.size());
-    _items.push_back({"Propagation", SettingType::TOGGLE,
+    _items.push_back({"Offline Inbox", SettingType::TOGGLE,
         [&settings] { return settings.enabled ? 1 : 0; }, [&settings](int v) { settings.enabled = v != 0; },
         [](int v) { return String(v ? "ON" : "OFF"); }}); _items.back().id = SettingId::PropagationEnabled; ++idx;
-    _items.push_back({"Node mode", SettingType::ENUM_CHOICE,
+    _items.push_back({"Inbox pick", SettingType::ENUM_CHOICE,
         [&settings] { return int(settings.selection); }, [this, &settings](int v) {
             settings.selection = Selection(v); _propChoicePending = v == int(Selection::Manual);
         }, nullptr, 0, 1, 1, {"AUTO", "MANUAL"}}); _items.back().id = SettingId::PropagationMode; ++idx;
     _items.push_back({"Delivery", SettingType::ENUM_CHOICE,
         [&settings] { return int(settings.delivery); }, [&settings](int v) { settings.delivery = Delivery(v); },
-        nullptr, 0, 1, 1, {"AUTO: direct first", "ALWAYS: relay only"}}); _items.back().id = SettingId::PropagationDelivery; ++idx;
-    _items.push_back({"Manual node", SettingType::READONLY, nullptr, nullptr, [&settings](int) {
+        nullptr, 0, 1, 1, {"AUTO: direct first", "ALWAYS: Offline Inbox only"}}); _items.back().id = SettingId::PropagationDelivery; ++idx;
+    _items.push_back({"Manual inbox", SettingType::READONLY, nullptr, nullptr, [&settings](int) {
         char hash[33]; settings.manualHex(hash); return settings.hasManual ? String(hash) : String("Not set");
     }}); _items.back().id = SettingId::PropagationManualNode; ++idx;
     auto action = [&](SettingId id, const char* label, std::function<void()> run) {
@@ -35,13 +35,13 @@ void LvSettingsScreen::buildPropagationItems(int& idx) {
         item.formatter = [](int) { return String("[Enter]"); }; item.action = std::move(run);
         _items.push_back(std::move(item)); ++idx;
     };
-    action(SettingId::PropagationChooseNode, "Choose / replace node", [this] { showPropagationDialog(SettingsView::PROPAGATION_CHOICE); });
-    action(SettingId::PropagationClearNode, "Clear manual node", [this, &settings] { settings.setManual(nullptr, 0); applyAndSave(); });
+    action(SettingId::PropagationChooseNode, "Choose / replace inbox", [this] { showPropagationDialog(SettingsView::PROPAGATION_CHOICE); });
+    action(SettingId::PropagationClearNode, "Clear manual inbox", [this, &settings] { settings.setManual(nullptr, 0); applyAndSave(); });
     _items.push_back({"Inbox", SettingType::READONLY, nullptr, nullptr, [this](int) {
         return String(syncLabel(_service ? _service->status().propagation.status : SyncStatus::Off));
     }}); _items.back().id = SettingId::PropagationInbox; ++idx;
     action(SettingId::PropagationSync, "Sync now", [this] { if (_service) _service->action(handheld::Operation::PropagationSync); });
-    _categories.push_back({"Propagation", start, idx - start, [&settings] {
+    _categories.push_back({"Offline Inbox", start, idx - start, [&settings] {
         return settings.enabled ? String(settings.delivery == Delivery::Always ? "ON / ALWAYS" : "ON / AUTO") : String("OFF");
     }});
     _categories.back().id = SettingsCategoryId::Propagation;
@@ -188,19 +188,19 @@ void LvSettingsScreen::rebuildPropagationDialog() {
         return main;
     };
     if (_view == SettingsView::PROPAGATION_CHOICE) {
-        row("Manual propagation node", "Kept until you clear or replace it", -1);
+        row("Manual Offline Inbox", "Kept until you clear or replace it", -1);
         row("Enter address", nullptr, 0); row("Choose from list", nullptr, 1); row("< Back", nullptr, 2);
     } else if (_view == SettingsView::PROPAGATION_ENTRY) {
         row("< Back", nullptr, 0);
-        row("Node address", "32 hexadecimal characters", -1);
+        row("Inbox address", "32 hexadecimal characters", -1);
         _editValueLbl = row(_propInput[0] ? _propInput : "_", nullptr, -1);
         lv_obj_set_style_text_font(_editValueLbl, &lv_font_rsdeck_10, 0);
-        row("Save address", "The node can be offline when saved", 1);
+        row("Save address", "The inbox can be offline when saved", 1);
     } else {
-        row("< Back", nullptr, 0); row("Refresh nodes", nullptr, 1);
-        if (_propLoading) row("Loading nodes...", nullptr, -1);
+        row("< Back", nullptr, 0); row("Refresh inboxes", nullptr, 1);
+        if (_propLoading) row("Loading inboxes...", nullptr, -1);
         else if (_propFailed) row("List unavailable; refresh to retry", nullptr, -1);
-        else if (!_propCount) row("No propagation nodes discovered", nullptr, -1);
+        else if (!_propCount) row("No inboxes discovered", nullptr, -1);
         for (size_t i = 0; i < _propCount; ++i) {
             const auto& node = _propNodes[i]; Settings hash; hash.hasManual = true; memcpy(hash.manual, node.address, 16);
             char address[33], title[80]; hash.manualHex(address);

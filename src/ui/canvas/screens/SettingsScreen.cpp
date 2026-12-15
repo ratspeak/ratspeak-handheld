@@ -225,7 +225,7 @@ void SettingsScreen::buildMainMenu() {
     clearRows();
     addRow("LoRa", RowAction::OpenMenu, MENU_RADIO);
     addRow("Wi-Fi & TCP", RowAction::OpenMenu, MENU_WIFI);
-    addRow("Propagation", RowAction::OpenMenu, MENU_PROPAGATION);
+    addRow("Offline Inbox", RowAction::OpenMenu, MENU_PROPAGATION);
     addRow("Voice Messages", RowAction::OpenMenu, MENU_VOICE);
     addRow("Identity", RowAction::OpenMenu, MENU_IDENTITY);
     addRow("Display", RowAction::OpenMenu, MENU_DISPLAY);
@@ -952,7 +952,7 @@ void SettingsScreen::render(M5Canvas& canvas) {
     // Header with accent bar
     const char* headers[] = {"SETTINGS", "LORA", "WI-FI & TCP", "TCP CONNECTIONS",
                              "STORAGE", "DISPLAY", "ALERTS", "DEVICE", "WIFI SCAN",
-                             "PROPAGATION", "MANUAL NODE", "PROPAGATION NODES", "VOICE MESSAGES",
+                             "OFFLINE INBOX", "MANUAL INBOX", "OFFLINE INBOXES", "VOICE MESSAGES",
                              "IDENTITY", "LINK PRESETS", "WI-FI MODE"};
     static_assert(sizeof(headers) / sizeof(headers[0]) == MENU_COUNT,
                   "Every settings menu needs a visible header");

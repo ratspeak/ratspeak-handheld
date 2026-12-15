@@ -266,7 +266,7 @@ public:
             case 6: if(known) std::snprintf(out,size,"Last text limit: %u bytes",status.bodyLimit);else copy(out,size,"Connect to read hub limits");return;
             case 7: copy(out,size,"Known hub identity:");return;
             case 8: case 9: if(known) hexPart(status.identity+(index-8)*8,out,size);else copy(out,size,index==8?"Not authenticated yet":"");return;
-            case 10: copy(out,size,"Hub can read and relay messages");return;
+            case 10: copy(out,size,"Hub can read and forward messages");return;
             case 11: copy(out,size,"History is stored on this device");return;
             case 12: copy(out,size,"Messages while away are unavailable");return;
             default: copy(out,size,"Back");return;

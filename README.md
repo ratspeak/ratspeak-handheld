@@ -127,32 +127,33 @@ In **RNode mode**, the connected host client controls the radio settings.
 Follow your local radio regulations for frequency, transmit power and duty
 cycle. Region and link presets do not limit power or airtime for your region.
 
-## Propagation
+## Offline Inbox
 
-In **Settings → Propagation**, turn propagation ON to use an LXMF propagation
-node for store-and-forward messaging. It is OFF by default.
+In **Settings → Offline Inbox**, turn Offline Inbox ON to hold messages in an
+LXMF Offline Inbox while the recipient is away. It is OFF by default.
 
-- **Node mode AUTO** selects a usable discovered node, preferring WiFi/TCP when
+- **Inbox pick AUTO** selects a usable discovered inbox, preferring WiFi/TCP when
   available. The device keeps up to five candidates for each connection family.
-- **Node mode MANUAL** offers address entry or a discovered-node list. The chosen
+- **Inbox pick MANUAL** offers address entry or a discovered-inbox list. The chosen
   address stays pinned while offline and survives AUTO, OFF and restarts. Use
-  **Choose / replace node** or **Clear manual node** to change it.
-- **Delivery AUTO** tries direct delivery first and falls back after a network
-  failure. **ALWAYS** sends through the selected node on every connection. If
-  that node is unreachable, the message reports **PROP UNAVAILABLE**.
-- **Sync now** retrieves your inbox. Automatic checks run about every five
+  **Choose / replace inbox** or **Clear manual inbox** to change it.
+- **Delivery AUTO: direct first** tries direct delivery first and falls back after a
+  network failure. **ALWAYS: Offline Inbox only** sends through the selected inbox on
+  every connection. If that inbox is unreachable, the message reports
+  **INBOX UNAVAILABLE**.
+- **Sync now** retrieves your messages. Automatic checks run about every five
   minutes on WiFi/TCP or thirty minutes on LoRa, with a small random delay.
 
-**PROPAGATED** means the relay accepted the transfer; it does not mean the
-recipient has received the message. Messages created with ALWAYS retain that
-policy even if settings change. Turning propagation OFF pauses pending relay
-work. Downloaded messages are saved locally before the node is asked to delete
-them.
+**IN INBOX** means the Offline Inbox accepted the message; it does not mean the
+recipient has received it. Messages created with ALWAYS keep that policy even if
+settings change. Turning Offline Inbox OFF pauses pending inbox work. Downloaded
+messages are saved locally before the inbox is asked to delete them.
 
-Handheld memory and work limits apply. Message and propagation stamp costs above
-20 are refused. An inbox reply that exceeds the supported
-Resource size or uses compression reports **REPLY UNSUPPORTED** and leaves
-messages on the node.
+Before a message goes to an Offline Inbox, the handheld makes the stamp the inbox
+asks for. This can take a few minutes; **Message actions** shows how long it has
+been working, and **Stop sending** keeps the message as **NOT SENT** until you
+choose **Retry delivery**. An inbox reply that exceeds the supported Resource size
+or uses compression reports **REPLY UNSUPPORTED** and leaves messages in the inbox.
 
 ## Build From Source
 

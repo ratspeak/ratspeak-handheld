@@ -93,7 +93,7 @@ SettingsTransaction::Result SettingsTransaction::apply(UserConfig& effective, Us
     if (effective._recoveryRequired) return Recovery;
     if (effective._namePending) return Pending;
     if (!candidate.settings().propagation.valid())
-        return {State::Invalid, "Invalid propagation settings"};
+        return {State::Invalid, "Invalid Offline Inbox settings"};
     if (const char* error = changedCredentialError(effective.settings(), candidate.settings()))
         return {State::Invalid, error};
     const int index = identities.activeIndex();
@@ -140,7 +140,7 @@ SettingsTransaction::Result SettingsTransaction::applyScalars(UserConfig& effect
     if (!lease.held()) return Busy;
     if (effective._recoveryRequired) return Recovery;
     if (effective._namePending) return Pending;
-    if (!scalars.propagation.valid()) return {State::Invalid, "Invalid propagation settings"};
+    if (!scalars.propagation.valid()) return {State::Invalid, "Invalid Offline Inbox settings"};
     const int index = identities.activeIndex();
     if (!identities.validateSlot(index)) return Recovery;
     const auto& slot = identities.identities()[index];

@@ -9,13 +9,13 @@ void SettingsScreen::buildPropagationMenu() {
     clearRows();
     if (!_config) return;
     const auto& settings = settingsView().propagation;
-    addRow(settings.enabled ? "Propagation: ON" : "Propagation: OFF", RowAction::Propagation, 0);
-    addRow(settings.selection == Selection::Auto ? "Node mode: AUTO" : "Node mode: MANUAL", RowAction::Propagation, 1);
-    addRow(settings.delivery == Delivery::Auto ? "Delivery AUTO: direct first" : "Delivery ALWAYS: relay only", RowAction::Propagation, 2);
+    addRow(settings.enabled ? "Offline Inbox: ON" : "Offline Inbox: OFF", RowAction::Propagation, 0);
+    addRow(settings.selection == Selection::Auto ? "Inbox pick: AUTO" : "Inbox pick: MANUAL", RowAction::Propagation, 1);
+    addRow(settings.delivery == Delivery::Auto ? "Delivery AUTO: direct first" : "Delivery ALWAYS: inbox only", RowAction::Propagation, 2);
     char address[33]; settings.manualHex(address);
-    addRow(settings.hasManual ? std::string("Pin ") + address : "Manual node: Not set");
-    addRow("Choose / replace node", RowAction::Propagation, 4);
-    addRow("Clear manual node", RowAction::Propagation, 5);
+    addRow(settings.hasManual ? std::string("Pin ") + address : "Manual inbox: Not set");
+    addRow("Choose / replace inbox", RowAction::Propagation, 4);
+    addRow("Clear manual inbox", RowAction::Propagation, 5);
     addRow("Sync now", RowAction::Propagation, 6);
     _propStatus = _backend ? _backend->propagationStatus().status : SyncStatus::Off;
     addRow(std::string("Inbox: ") + syncLabel(_propStatus));
@@ -65,8 +65,8 @@ void SettingsScreen::showPropagationNodes() {
         addRow(label, RowAction::Propagation, uint8_t(i * 2));
         addRow(address, RowAction::Propagation, uint8_t(i * 2 + 1));
     }
-    if (!_propCount) addRow("No nodes discovered");
-    addRow("Refresh nodes", RowAction::Propagation, uint8_t(_list.itemCount()));
+    if (!_propCount) addRow("No inboxes discovered");
+    addRow("Refresh inboxes", RowAction::Propagation, uint8_t(_list.itemCount()));
     addRow("< Back", RowAction::Back);
 }
 
@@ -85,7 +85,7 @@ void SettingsScreen::activatePropagationRow(int row) {
     if (_subMenu == MENU_PROPAGATION) {
         if (row == 4) { showPropagationChoice(); return; }
         if (row == 6) {
-            const auto* feedback=!settingsView().propagation.enabled?"Enable propagation to sync":
+            const auto* feedback=!settingsView().propagation.enabled?"Turn on Offline Inbox to sync":
                 !_backend?"Inbox unavailable; try again":_backend->propagationStatus().busy?"Inbox sync already running":
                 _backend->propagationSync()?"Sync requested":"Wait 30s, then sync again";
             showToast(feedback,2500); return;
@@ -106,7 +106,7 @@ void SettingsScreen::activatePropagationRow(int row) {
     } else if (_subMenu == MENU_PROPAGATION_CHOICE) {
         if (row == 0) {
             char address[33]; settingsView().propagation.manualHex(address);
-            startEditing(0, address); _editLabel = "Node: 32 hexadecimal characters";
+            startEditing(0, address); _editLabel = "Inbox: 32 hexadecimal characters";
             _editInput.setMaxLength(32); _editInput.setNumericOnly(false);
         } else if (row == 1) showPropagationNodes();
     } else if (_subMenu == MENU_PROPAGATION_NODES) {

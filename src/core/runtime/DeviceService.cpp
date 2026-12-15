@@ -657,7 +657,7 @@ void DeviceService::execute(uint8_t slot) {
     case Operation::PropagationSync: {
         const bool requested = _backend.propagationSync();
         complete(slot, requested ? Outcome::Ok : Outcome::Failed,
-                 requested ? "Sync requested" : !_config.settings().propagation.enabled ? "Enable propagation to sync" :
+                 requested ? "Sync requested" : !_config.settings().propagation.enabled ? "Turn on Offline Inbox to sync" :
                  _backend.propagationStatus().busy ? "Inbox sync already running" : "Wait 30s, then sync again");
         break;
     }
@@ -665,7 +665,7 @@ void DeviceService::execute(uint8_t slot) {
         propagation::NodeView nodes[propagation::NodeViewCapacity]{};
         const size_t count = _backend.propagationNodes(nodes, propagation::NodeViewCapacity);
         if (count > propagation::NodeViewCapacity || !_mailbox.write(slot, nodes, count * sizeof(nodes[0]))) {
-            complete(slot, Outcome::Failed, "Propagation list unavailable"); break;
+            complete(slot, Outcome::Failed, "Inbox list unavailable"); break;
         }
         Result result; result.outcome = Outcome::Ok; result.total = count; result.length = count * sizeof(nodes[0]);
         _mailbox.complete(slot, result); break;

@@ -1700,7 +1700,7 @@ void LvSettingsScreen::rebuildItemList() {
             item.type == SettingType::ACTION ? Theme::TEXT_PRIMARY :
             !editable ? Theme::TEXT_MUTED : Theme::TEXT_SECONDARY;
         lv_obj_set_style_text_color(nameLbl, lv_color_hex(nameColor), 0);
-        clipLabel(nameLbl, Theme::CONTENT_W - (deliveryPolicy ? 176 : 136));
+        clipLabel(nameLbl, Theme::CONTENT_W - (deliveryPolicy ? 204 : 136));
         lv_label_set_text(nameLbl, item.label);
         lv_obj_align(nameLbl, LV_ALIGN_LEFT_MID, 8, valueOffset);
 
@@ -1759,7 +1759,7 @@ void LvSettingsScreen::rebuildItemList() {
             lv_obj_set_style_text_font(valLbl, fullValue ? &lv_font_rsdeck_10 : font, 0);
             lv_obj_set_style_text_color(valLbl, lv_color_hex(valColor), 0);
             lv_obj_set_style_text_align(valLbl, LV_TEXT_ALIGN_RIGHT, 0);
-            clipLabel(valLbl, fullValue ? Theme::CONTENT_W - 16 : _freqEditing && selected ? 180 : deliveryPolicy ? 156 : 124);
+            clipLabel(valLbl, fullValue ? Theme::CONTENT_W - 16 : _freqEditing && selected ? 180 : deliveryPolicy ? 184 : 124);
             lv_label_set_text(valLbl, valStr.c_str());
             lv_obj_align(valLbl, LV_ALIGN_RIGHT_MID, -8, fullValue ? 10 : valueOffset);
             // Cache value label for the actively edited item (in-place updates)

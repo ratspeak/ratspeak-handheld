@@ -9,6 +9,6 @@ inline void propagationNodeTitle(const propagation::NodeView& node, bool automat
                                  char* out, size_t capacity) {
     std::snprintf(out, capacity, "%s%s%s: %s", automatic && node.active ? "Selected " : "",
         node.interface == UINT8_MAX ? "Unknown route" : node.interface ? "WiFi/TCP" : "LoRa",
-        node.usable ? "" : " unavailable", node.name[0] ? node.name : "Node");
+        node.usable ? "" : " unavailable", node.name[0] ? node.name : "Inbox");
 }
 }
