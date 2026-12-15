@@ -41,6 +41,8 @@ private:
     using RrcTools=handheld::ui::RrcMessageMenu;
     RrcTools _rrcTools;
     handheld::ui::MessageMenu _messageTools;
+    const char* messageHint(char* out, size_t capacity) const;
+    void refreshMessageTools();
     bool _messageActionPending=false,_selectAfterPage=false,_dismissedDelete=false;
     bool _use24h=true;
     uint32_t _audioPressPublication=0,_audioPressOwner=0,_messagePressPublication=0;
@@ -158,6 +160,8 @@ private:
     lv_obj_t* _btnSend = nullptr;
     lv_obj_t* _btnVoice = nullptr;
     lv_obj_t* _sendOverlay = nullptr;
+    lv_obj_t* _messageHint = nullptr;
+    uint32_t _messageHintSecond = UINT32_MAX, _messageToolsStatus = 0;
     lv_obj_t* _sendRows[8] = {};
     lv_obj_t* _sendLabels[8] = {};
     int _sendMenuIdx = 0;

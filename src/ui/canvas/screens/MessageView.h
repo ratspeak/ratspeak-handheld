@@ -123,7 +123,9 @@ private:
     handheld::ui::MessageMenu _messageTools;
     handheld::storage::Ticket _actionTicket;
     uint32_t _actionSerial=0;
-    bool _actionDelete=false,_actionSettled=false,_selectAfterPage=false,_dismissedDelete=false;
+    bool _actionDelete=false,_actionRetry=false,_actionSettled=false,_selectAfterPage=false,_dismissedDelete=false;
+    uint32_t _toolsSecond=UINT32_MAX,_toolsStatus=0;
+    bool pollMessageTools();
     void openMessageTools(size_t);
     void activateMessageTool();
     bool pollMessageAction();

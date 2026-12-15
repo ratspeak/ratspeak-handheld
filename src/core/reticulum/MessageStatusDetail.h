@@ -24,6 +24,7 @@ inline const char* messageStatusLabel(LXMFStatus status) {
         case LXMFStatus::PROP_TOO_LARGE: return "prop too large";
         case LXMFStatus::PROP_REJECTED: return "prop rejected";
         case LXMFStatus::PROP_INVALID: return "prop invalid";
+        case LXMFStatus::NOT_SENT: return "not sent";
         default: return "draft";
     }
 }

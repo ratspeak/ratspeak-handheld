@@ -70,6 +70,16 @@ uint32_t ServiceClient::deleteRecord(const storage::RecordKey& key,uint32_t revi
     storage::encodeHex(key.peer,16,request.peer);
     return submit(request,nullptr,0,0,[completion=std::move(completion)](const Result& result,const char*) {if(completion) completion(result);});
 }
+uint32_t ServiceClient::stopSending(const storage::RecordKey& key,Completion completion) {
+    Request request;request.operation=Operation::StopSending;request.argument=key.counter;request.incoming=key.incoming;
+    storage::encodeHex(key.peer,16,request.peer);
+    return submit(request,nullptr,0,0,[completion=std::move(completion)](const Result& result,const char*) {if(completion) completion(result);});
+}
+uint32_t ServiceClient::retryRecord(const storage::RecordKey& key,uint32_t revision,Completion completion) {
+    Request request;request.operation=Operation::RetryRecord;request.argument=key.counter;request.incoming=key.incoming;request.revision=revision;
+    storage::encodeHex(key.peer,16,request.peer);
+    return submit(request,nullptr,0,0,[completion=std::move(completion)](const Result& result,const char*) {if(completion) completion(result);});
+}
 uint32_t ServiceClient::copyRecord(const storage::RecordKey& key,RecordCompletion completion) {
     Request request;request.operation=Operation::ReadRecord;request.argument=key.counter;request.incoming=key.incoming;
     storage::encodeHex(key.peer,16,request.peer);

@@ -899,6 +899,7 @@ void LvMessageView::refreshUI() {
         }
     }
     updateHeader(); updateHistoryControls(); updateHistoryFocus();
+    refreshMessageTools();
 #if HAS_SCROLLWHEEL
     if (_composerAction && (!composerActionAvailable(_composerAction) ||
         _composerActionIdentity != _service->status().generation)) setComposerAction(0);
@@ -978,6 +979,7 @@ void LvMessageView::appendMessage(size_t index, const Span& span, const char* te
             case LXMFStatus::SENDING:
             case LXMFStatus::PROP_QUEUED:
             case LXMFStatus::PROP_SENDING:
+            case LXMFStatus::NOT_SENT:
                 textColor = Theme::TEXT_SECONDARY; break;
             case LXMFStatus::SENT:
             case LXMFStatus::DELIVERED:
@@ -1148,7 +1150,8 @@ void LvMessageView::updateMessageStatus(size_t index, const Span& span) {
     // Update text color to match status
     if (textLbl) {
         uint32_t textColor = Theme::TEXT_PRIMARY;
-        if (!_rrcMode && (status == LXMFStatus::QUEUED || status == LXMFStatus::STAMPING || status == LXMFStatus::SENDING)) {
+        if (!_rrcMode && (status == LXMFStatus::QUEUED || status == LXMFStatus::STAMPING || status == LXMFStatus::SENDING ||
+                          status == LXMFStatus::NOT_SENT)) {
             textColor = Theme::TEXT_SECONDARY;
         } else if (!_rrcMode && status == LXMFStatus::FAILED) {
             textColor = Theme::ERROR_CLR;
@@ -1173,6 +1176,9 @@ void LvMessageView::applyStatusGlyph(lv_obj_t* lbl, const Span& span) {
             break;
         case LXMFStatus::SENT:
             color = Theme::TEXT_MUTED;
+            break;
+        case LXMFStatus::NOT_SENT:
+            color = Theme::TEXT_SECONDARY;
             break;
         case LXMFStatus::FAILED:
         case LXMFStatus::PROP_UNAVAILABLE:
@@ -1445,7 +1451,8 @@ void LvMessageView::showSendModeMenu() {
 
     const bool confirmation=_messageTools.state==handheld::ui::MessageMenu::State::Confirm;
     if(_messageTools.visible()) {
-        auto* hint=lv_label_create(_sendOverlay);lv_label_set_text(hint,_messageTools.hint());
+        char text[64];
+        auto* hint=_messageHint=lv_label_create(_sendOverlay);lv_label_set_text(hint,messageHint(text,sizeof text));
         lv_obj_set_width(hint,224);lv_obj_set_style_text_align(hint,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_font(hint,&lv_font_rsdeck_10,0);
         lv_obj_set_style_text_color(hint,lv_color_hex(Theme::TEXT_SECONDARY),0);lv_obj_set_pos(hint,0,22);
     }
@@ -1491,6 +1498,7 @@ void LvMessageView::hideSendModeMenu() {
         lv_obj_del_async(_sendOverlay);
         _sendOverlay = nullptr;
     }
+    _messageHint = nullptr; _messageHintSecond = UINT32_MAX;
     for (int i = 0; i < 8; i++) {
         _sendRows[i] = nullptr;
         _sendLabels[i] = nullptr;

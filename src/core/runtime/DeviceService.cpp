@@ -141,7 +141,7 @@ bool DeviceService::readyForCommand() {
     if (!_messages.deferredIO()) return false;
     switch (request->operation) {
         case Operation::Send: case Operation::MarkRead: case Operation::DeleteConversation: case Operation::DeleteRecord:
-        case Operation::ConversationPage: case Operation::ConversationDetail:
+        case Operation::RetryRecord: case Operation::ConversationPage: case Operation::ConversationDetail:
         case Operation::HistoryPage: case Operation::ReadRecord: case Operation::HistoryStatus:
         case Operation::RrcHistoryPage: case Operation::RrcHistoryRecord: case Operation::RrcHistoryStatus:
         case Operation::RrcDraft: case Operation::RrcDetail: case Operation::RrcCommand: case Operation::RrcChannels: case Operation::RrcSavedRooms: case Operation::RrcInbox: case Operation::RrcRoom:
@@ -324,6 +324,8 @@ void DeviceService::refreshStatus() {
     _status.paths = _backend.pathCount();
     _status.links = _backend.linkCount();
     _status.queued = _backend.lxmfQueuedCount();
+    for (auto& activity : _status.stamping) activity = {};
+    _backend.lxmfStampActivity(_status.stamping, 2);
     _status.resources = _backend.activeResourceTransfers();
     _status.propagation = _backend.propagationStatus();
     _status.lastAnnounce = _backend.lastAnnounceTime();
@@ -433,11 +435,13 @@ void DeviceService::pollStorageWrites() {
         uint8_t peer[16];
         const auto& request = _mailbox.request(slot);
         const bool recordDelete=request.operation==Operation::DeleteRecord;
+        const bool retry=request.operation==Operation::RetryRecord;
         const bool deleting = request.operation == Operation::DeleteConversation || recordDelete;
         const bool validPeer = deleting && storage::decodeHex(request.peer,
             strnlen(request.peer, sizeof(request.peer)), peer, 16);
         _storageWrites[slot] = {};
         _messages.releaseResult(ticket);
+        if(retry && stored.outcome==storage::Outcome::Committed) _backend.lxmfStoredMessage();
         if(validPeer && recordDelete) {
             storage::RecordKey key;memcpy(key.peer,peer,16);key.counter=request.argument;key.incoming=request.incoming;
             _backend.lxmfFinishRecordDelete(key,stored);
@@ -446,7 +450,8 @@ void DeviceService::pollStorageWrites() {
         result.key = stored.key; result.revision = stored.revision; result.storageError = stored.error;
         result.outcome = stored.outcome == storage::Outcome::Committed ? Outcome::Ok : Outcome::Failed;
         if (result.outcome != Outcome::Ok) strlcpy(result.detail,
-            recordDelete?"Message not deleted":deleting ? "Conversation not deleted" : "Couldn't mark messages as read", sizeof(result.detail));
+            retry?"Message not retried":recordDelete?"Message not deleted":deleting ? "Conversation not deleted" :
+            "Couldn't mark messages as read", sizeof(result.detail));
         _mailbox.complete(slot, result);
     }
 }
@@ -546,6 +551,30 @@ void DeviceService::execute(uint8_t slot) {
         const auto submitted = _messages.requestMarkRead(request.peer, request.generation);
         if (submitted.accepted()) _storageWrites[slot] = submitted.ticket;
         else complete(slot, Outcome::Failed, "Couldn't mark messages as read");
+        break;
+    }
+    case Operation::StopSending: {
+        storage::RecordKey key;key.counter=request.argument;key.incoming=request.incoming;
+        if(!key.counter || key.incoming || !storage::decodeHex(request.peer,strnlen(request.peer,sizeof request.peer),key.peer,16)) {
+            complete(slot,Outcome::Invalid);break;
+        }
+        switch(_backend.lxmfStopSending(key)) {
+        case outgoing::StopResult::Stopped: complete(slot,Outcome::Ok);break;
+        case outgoing::StopResult::AlreadySending: complete(slot,Outcome::Stale,"Already on its way");break;
+        case outgoing::StopResult::Busy: complete(slot,Outcome::Failed,"Device busy; try again");break;
+        case outgoing::StopResult::Invalid: complete(slot,Outcome::Invalid);break;
+        }
+        break;
+    }
+    case Operation::RetryRecord: {
+        storage::RecordKey key;key.counter=request.argument;key.incoming=request.incoming;
+        if(!key.counter || key.incoming || !request.revision ||
+           !storage::decodeHex(request.peer,strnlen(request.peer,sizeof request.peer),key.peer,16)) {
+            complete(slot,Outcome::Invalid);break;
+        }
+        const auto submitted=_backend.lxmfRetry(key,request.revision);
+        if(submitted.accepted()) _storageWrites[slot]=submitted.ticket;
+        else complete(slot,Outcome::Failed,submitted.rejection==storage::Rejection::Busy?"Device busy; try again":"Message not retried");
         break;
     }
     case Operation::DeleteRecord: {

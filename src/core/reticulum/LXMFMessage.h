@@ -59,6 +59,7 @@ struct LXMFMessage {
             case LXMFStatus::PROP_TOO_LARGE: return "PROP TOO LARGE";
             case LXMFStatus::PROP_REJECTED: return "PROP REJECTED";
             case LXMFStatus::PROP_INVALID: return "PROP INVALID";
+            case LXMFStatus::NOT_SENT: return "NOT SENT";
         }
         return "?";
     }

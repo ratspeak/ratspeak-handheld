@@ -8,6 +8,7 @@
 #include "protocol/RrcTypes.h"
 #include "voice/VoiceTypes.h"
 #include "voice/MemoTypes.h"
+#include "protocol/OutgoingContract.h"
 
 namespace handheld {
 
@@ -16,7 +17,7 @@ enum class Operation : uint8_t {
     RrcHubs, RrcRooms, RrcChannels, RrcPeople, RrcDirectory, RrcContext, RrcHistoryPage, RrcHistoryRecord, RrcHistoryStatus, RrcDraft, RrcDetail, RrcSavedRooms, RrcInbox, RrcRoom,
     Send, MarkRead, DeleteConversation, SaveContact, DeleteContact, RenameContact,
     ApplySettings, Announce, CreateIdentity, ImportIdentity, Diagnostics,
-    PropagationSync, RrcCommand, VoiceCommand, MemoCommand, HomeReady, DeleteRecord, Restart, PowerOff, SwitchIdentity, FormatSD, WipeSD, FactoryReset,
+    PropagationSync, RrcCommand, VoiceCommand, MemoCommand, HomeReady, DeleteRecord, StopSending, RetryRecord, Restart, PowerOff, SwitchIdentity, FormatSD, WipeSD, FactoryReset,
     EnableSDAndRestart, ClearOldDataAndRestart
 };
 enum class Admission : uint8_t { Admitted, Busy, NotReady, Invalid };
@@ -119,6 +120,7 @@ struct Status {
     bool scanRunning = false;
     bool gpsFix = false;
     uint8_t stampsHeld = 0, stampsNeeded = 0; // Active identity; needed 0 before it loads.
+    outgoing::StampActivity stamping[2]; // Message stamps being searched for, at most one of each kind.
     char identity[33] = {};
     char identityHex[33] = {}; // Full identity; identity above is display-only.
     char destination[33] = {};
