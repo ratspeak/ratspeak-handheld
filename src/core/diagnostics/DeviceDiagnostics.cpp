@@ -411,8 +411,8 @@ void DeviceDiagnostics::handleSerialLineCommand(const char* line) {
                 endpoint == '0' || endpoint == '1' ? endpoint - '0' : -1, saved ? "true" : "false");
             break;
         }
-        case 'B': {
-            // Board stamp timing (images built with RATSPEAK_STAMP_BENCH): `B` or `B<rounds>`.
+        case 'G': {
+            // Board stamp timing (images built with RATSPEAK_STAMP_BENCH): `G` or `G<rounds>`.
             int32_t rounds = 1;
             if (line[1] && (!diagnostics::parseInteger(line + 1, rounds) || rounds < 1 || rounds > 20)) rounds = 0;
             if (!rounds || !backend->startStampBench(uint8_t(rounds)))
