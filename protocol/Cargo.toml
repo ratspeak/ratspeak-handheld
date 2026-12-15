@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 
 [package]
 name = "ratspeak-handheld-protocol"
@@ -47,3 +47,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Stamp searches are bound by SHA-256: optimize it for speed in the size-optimized image.
+[profile.xtensa.package.sha2]
+opt-level = 3

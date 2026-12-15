@@ -46,6 +46,8 @@ public:
     virtual Stamps stamps() const { return {}; }
     // True once after a USB host completed the stamps the device needs.
     virtual bool takeStampsProvided() { return false; }
+    // Board stamp timing; only images built with RATSPEAK_STAMP_BENCH support it.
+    virtual bool startStampBench(uint8_t) { return false; }
 
     // Endpoint / transport state.
     virtual bool isTransportActive() const = 0;
@@ -99,6 +101,15 @@ public:
     virtual handheld::storage::Error lxmfDrainError() const = 0;
     virtual bool lxmfBeginRecordDelete(const handheld::storage::RecordKey&) {return false;}
     virtual void lxmfFinishRecordDelete(const handheld::storage::RecordKey&,const handheld::storage::Result&) {}
+    virtual handheld::outgoing::StopResult lxmfStopSending(const handheld::storage::RecordKey&) {
+        return handheld::outgoing::StopResult::Busy;
+    }
+    // Retry a stored outgoing record under its saved delivery policy; on commit call lxmfStoredMessage.
+    virtual handheld::storage::Submission lxmfRetry(const handheld::storage::RecordKey&, uint32_t) {
+        return {{}, handheld::storage::Rejection::Unavailable};
+    }
+    virtual void lxmfStoredMessage() {}
+    virtual size_t lxmfStampActivity(handheld::outgoing::StampActivity*, size_t) const { return 0; }
     virtual bool lxmfBeginPeerDelete(const uint8_t peer[16]) = 0;
     virtual void lxmfFinishPeerDelete(const uint8_t peer[16],
         const handheld::storage::Result&) = 0;

@@ -2837,6 +2837,43 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
+block-buffer 0.12.2
+https://crates.io/crates/block-buffer/0.12.2
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
 block-padding 0.3.3
 https://crates.io/crates/block-padding/0.3.3
 Boards: tdeck, tpager, cardputer, m9
@@ -3199,6 +3236,43 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
+cpufeatures 0.3.2
+https://crates.io/crates/cpufeatures/0.3.2
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2020-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
 crypto-common 0.1.7
 https://crates.io/crates/crypto-common/0.1.7
 Boards: tdeck, tpager, cardputer, m9
@@ -3236,14 +3310,52 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-curve25519-dalek 4.1.3
-https://crates.io/crates/curve25519-dalek/4.1.3
+crypto-common 0.2.2
+https://crates.io/crates/crypto-common/0.2.2
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2021-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
+curve25519-dalek 5.1.0
+https://crates.io/crates/curve25519-dalek/5.1.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
 --- LICENSE ---
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -3267,42 +3379,6 @@ PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
 HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
 TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
 PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
@@ -3382,8 +3458,46 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-ed25519 2.2.3
-https://crates.io/crates/ed25519/2.2.3
+digest 0.11.3
+https://crates.io/crates/digest/0.11.3
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2017-2025 RustCrypto Developers
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
+ed25519 3.0.0
+https://crates.io/crates/ed25519/3.0.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -3592,7 +3706,7 @@ limitations under the License.
 
 
 --- LICENSE-MIT ---
-Copyright (c) 2018-2023 RustCrypto Developers
+Copyright (c) 2018-2026 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3620,8 +3734,8 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-ed25519-dalek 2.2.0
-https://crates.io/crates/ed25519-dalek/2.2.0
+ed25519-dalek 3.0.0
+https://crates.io/crates/ed25519-dalek/3.0.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -15721,8 +15835,8 @@ THE SOFTWARE.
 
 
 ========================================================================
-fiat-crypto 0.2.9
-https://crates.io/crates/fiat-crypto/0.2.9
+fiat-crypto 0.3.0
+https://crates.io/crates/fiat-crypto/0.3.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -16218,6 +16332,43 @@ The same license text is reproduced above under aes / LICENSE-APACHE.
 
 --- LICENSE-MIT ---
 The same license text is reproduced above under digest / LICENSE-MIT.
+
+========================================================================
+hybrid-array 0.4.16
+https://crates.io/crates/hybrid-array/0.4.16
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
 
 ========================================================================
 inout 0.1.4
@@ -17194,8 +17345,8 @@ SOFTWARE.
 
 
 ========================================================================
-rand_core 0.6.4
-https://crates.io/crates/rand_core/0.6.4
+rand_core 0.10.1
+https://crates.io/crates/rand_core/0.10.1
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17209,9 +17360,6 @@ Except as otherwise noted (below and/or in individual files), Rand is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-
-The Rand project includes code from the Rust project
-published under these same licenses.
 
 
 --- LICENSE-APACHE ---
@@ -17405,8 +17553,7 @@ APPENDIX: How to apply the Apache License to your work.
 
 
 --- LICENSE-MIT ---
-Copyright 2018 Developers of the Rand project
-Copyright (c) 2014 The Rust Project Developers
+Copyright (c) 2018-2026 The Rand Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -17480,8 +17627,8 @@ Licensed under the MIT license.
 The same license text is reproduced above under Arduino: Adafruit ST7735 and ST7789 Library / MIT permission and disclaimer.
 
 ========================================================================
-rsLXMFLite 90f4a78befc98f770ec650d283bd9c2931ba8365
-https://github.com/ratspeak/rsLXMFLite/tree/90f4a78befc98f770ec650d283bd9c2931ba8365
+rsLXMFLite 78123cdb878060379e740d5d1ee88011dec281f3
+https://github.com/ratspeak/rsLXMFLite/tree/78123cdb878060379e740d5d1ee88011dec281f3
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17523,8 +17670,8 @@ SOFTWARE.
 
 
 ========================================================================
-rsLXST 98f6160dc5d5d7d85323b1d924c05b119b3756ac
-https://github.com/ratspeak/rsLXST/tree/98f6160dc5d5d7d85323b1d924c05b119b3756ac
+rsLXST c93a2160a69c025ada98248079f19ad00faf3830
+https://github.com/ratspeak/rsLXST/tree/c93a2160a69c025ada98248079f19ad00faf3830
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -17539,8 +17686,8 @@ For commercial licensing inquiries, contact license@unsigned.io
 
 
 ========================================================================
-rsLXST native Codec2 98f6160dc5d5d7d85323b1d924c05b119b3756ac
-https://github.com/ratspeak/rsLXST/tree/98f6160dc5d5d7d85323b1d924c05b119b3756ac/crates/lxst-codec2
+rsLXST native Codec2 c93a2160a69c025ada98248079f19ad00faf3830
+https://github.com/ratspeak/rsLXST/tree/c93a2160a69c025ada98248079f19ad00faf3830/crates/lxst-codec2
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -18186,8 +18333,8 @@ fn main() -> std::io::Result<()> {
 
 
 ========================================================================
-rsReticulumLite 35a5e54e97381842032ea3a98d91988ae1ef8c06
-https://github.com/ratspeak/rsReticulumLite/tree/35a5e54e97381842032ea3a98d91988ae1ef8c06
+rsReticulumLite 18c0c6b57d331ccdebdd2c2cdd4fec53b8c1e645
+https://github.com/ratspeak/rsReticulumLite/tree/18c0c6b57d331ccdebdd2c2cdd4fec53b8c1e645
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -26911,8 +27058,48 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-signature 2.2.0
-https://crates.io/crates/signature/2.2.0
+sha2 0.11.0
+https://crates.io/crates/sha2/0.11.0
+Boards: tdeck, tpager, cardputer, m9
+Modes: standalone
+
+--- LICENSE-APACHE ---
+The same license text is reproduced above under aes / LICENSE-APACHE.
+
+--- LICENSE-MIT ---
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+========================================================================
+signature 3.0.0
+https://crates.io/crates/signature/3.0.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -27330,8 +27517,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-x25519-dalek 2.0.1
-https://crates.io/crates/x25519-dalek/2.0.1
+x25519-dalek 3.0.0
+https://crates.io/crates/x25519-dalek/3.0.0
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -29987,43 +30174,6 @@ The same license text is reproduced above under ESP-IDF SDK / LICENSE.
 
 --- LICENSE-MIT ---
 Copyright (c) 2018-2026 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-========================================================================
-zeroize_derive 1.5.0
-https://crates.io/crates/zeroize_derive/1.5.0
-Boards: tdeck, tpager, cardputer, m9
-Modes: standalone
-
---- LICENSE-APACHE ---
-The same license text is reproduced above under ESP-IDF SDK / LICENSE.
-
---- LICENSE-MIT ---
-Copyright (c) 2019-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

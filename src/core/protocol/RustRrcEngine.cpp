@@ -127,6 +127,7 @@ void RustRrcEngine::recover(const char* reason) {
     notice(reason);
 }
 void RustRrcEngine::onRrcClosed(Handle handle) { if (live(handle)) recover("Connection lost; reconnecting"); }
+void RustRrcEngine::onRrcSetupFailed() { if (_status.phase == Phase::Finding) recover("Hub unavailable; reconnecting"); }
 RustRrcEngine::Hub* RustRrcEngine::findHub(const uint8_t address[16]) {
     for (auto& hub : _hubs) if (hub.used && !memcmp(hub.view.address, address, 16)) return &hub;
     return nullptr;

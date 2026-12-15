@@ -51,6 +51,8 @@ public:
         virtual void onRrcPacket(Handle, const uint8_t* data, size_t length,
                                  const uint8_t packetHash[32]) = 0;
         virtual void onRrcClosed(Handle) = 0;
+        // The hub's Link never started: its request stamp or handshake failed.
+        virtual void onRrcSetupFailed() {}
         // Started means interface admission, never participant delivery.
         virtual void onRrcTransmit(Handle, uint32_t token, bool started) = 0;
     };
@@ -74,10 +76,13 @@ public:
         virtual void onVoiceIdentity(Handle, const uint8_t publicKey[64]) = 0;
         virtual void onVoicePacket(Handle, const uint8_t*, size_t) = 0;
         virtual void onVoiceClosed(Handle) = 0;
+        virtual void onVoiceSetupFailed() {}
         virtual void onVoiceTransmit(Handle, uint32_t token, bool started) = 0;
     };
     void setVoiceSink(VoiceSink* sink) { _voiceSink = sink; }
     bool openVoice(const uint8_t dest[16], const uint8_t pubkey[64], const rs_handheld_route_t&, Handle&);
+    // A call's Link request is still being stamped; no Link slot exists yet.
+    bool voiceStamping(const uint8_t dest[16]) const;
     bool voiceActive(Handle) const;
     bool voiceIdentified(Handle) const;
     bool identifyVoice(Handle, uint64_t bornMs, uint32_t waitMs);
@@ -207,6 +212,7 @@ private:
     Link* allocLink(bool reclaimHalfOpen = true);
     void closeLink(Link& l);
     void failSetup(Link& l);
+    void setupFailed(Owner, const uint8_t dest[16], const rs_handheld_route_t&);
     bool sendLinkFrame(Link& l, uint8_t context, const uint8_t* payload, size_t len,
                        uint8_t* outHash = nullptr);
     bool frameToDest(uint8_t ifaceId, const uint8_t dest[16], uint8_t headerType,

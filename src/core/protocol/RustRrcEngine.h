@@ -43,6 +43,7 @@ public:
 
     void onRrcPacket(RustLinkManager::Handle, const uint8_t*, size_t, const uint8_t[32]) override;
     void onRrcClosed(RustLinkManager::Handle) override;
+    void onRrcSetupFailed() override;
     void onRrcTransmit(RustLinkManager::Handle, uint32_t token, bool started) override;
 
 private:

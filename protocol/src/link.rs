@@ -177,6 +177,52 @@ pub unsafe extern "C" fn rs_handheld_rns_link_request_parse(
     })
 }
 
+/// Check an inbound LINKREQUEST's stamp against the cost its own endpoint requires
+/// (`Link.validate_request`): 3.25 on LXMF delivery, none on voice, and none while
+/// link-request stamps are not enforced. `ErrCrypto` refuses it; send no proof.
+///
+/// # Safety
+/// `ctx` live; `destination` 16 readable bytes; `request` `request_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rs_handheld_rns_link_request_check(
+    ctx: *const RsHandheldRns,
+    destination: *const [u8; DESTINATION_LENGTH],
+    request: *const u8,
+    request_len: usize,
+) -> RsHandheldStatus {
+    guard(|| {
+        if ctx.is_null() || destination.is_null() || request.is_null() {
+            return RsHandheldStatus::ErrInvalidArg;
+        }
+        let ctx = unsafe { &*ctx };
+        let Some(id) = &ctx.identity else {
+            return RsHandheldStatus::ErrNotReady;
+        };
+        let destination = unsafe { &*destination };
+        let endpoint = if *destination == id.lxmf_delivery_hash() {
+            0
+        } else if ctx.voice_enabled && *destination == id.destination_hash(VOICE_DESTINATION_NAME) {
+            1
+        } else {
+            return RsHandheldStatus::ErrInvalidArg;
+        };
+        let policy = ctx.node.map_or(StampPolicy::DEFAULT, |node| {
+            unsafe { node.as_ref() }.stamp_policy()
+        });
+        let Some(cost_fp) = super::announce::endpoint_link_cost_fp(endpoint)
+            .and_then(|cost| policy.responder_link_cost_fp(Some(cost)))
+        else {
+            return RsHandheldStatus::Ok;
+        };
+        let request = unsafe { core::slice::from_raw_parts(request, request_len) };
+        if rns_link::link_request_stamp_valid(destination, request, cost_fp) {
+            RsHandheldStatus::Ok
+        } else {
+            RsHandheldStatus::ErrCrypto
+        }
+    })
+}
+
 /// Compute the 16-byte link id from the destination hash and the LINKREQUEST payload. Both peers must
 /// agree on this id (it salts the session key). Stateless. `ErrInvalidArg` on null.
 ///

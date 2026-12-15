@@ -16,6 +16,9 @@
 #include "voice/VoiceWorker.h"
 #include "voice/MemoController.h"
 #include "ratspeak_protocol.h"
+#if RATSPEAK_STAMP_BENCH
+#include "protocol/StampBench.h"
+#endif
 
 class FlashStore;
 class SDStore;
@@ -93,6 +96,9 @@ public:
     bool installStamp(uint8_t endpoint, const uint8_t stamp[14]) override;
     Stamps stamps() const override;
     bool takeStampsProvided() override { const bool provided = _stampsProvided; _stampsProvided = false; return provided; }
+#if RATSPEAK_STAMP_BENCH
+    bool startStampBench(uint8_t rounds) override { return _stampBench.start(rounds, _clock.nowMs()); }
+#endif
     uint32_t announceFilterCount() const override;
     void configureVoice(const handheld::voice::Settings&) override;
     handheld::voice::Status voiceStatus() const override { return _voice.status(); }
@@ -131,6 +137,10 @@ public:
     handheld::storage::Error lxmfDrainError() const override;
     bool lxmfBeginRecordDelete(const handheld::storage::RecordKey&) override;
     void lxmfFinishRecordDelete(const handheld::storage::RecordKey&,const handheld::storage::Result&) override;
+    handheld::outgoing::StopResult lxmfStopSending(const handheld::storage::RecordKey&) override;
+    handheld::storage::Submission lxmfRetry(const handheld::storage::RecordKey&, uint32_t revision) override;
+    void lxmfStoredMessage() override;
+    size_t lxmfStampActivity(handheld::outgoing::StampActivity*, size_t) const override;
     bool lxmfBeginPeerDelete(const uint8_t peer[16]) override;
     void lxmfFinishPeerDelete(const uint8_t peer[16], const handheld::storage::Result&) override;
     int lxmfQueuedCount() const override { return _enginesUp ? _lxmf.queuedCount() : 0; }
@@ -256,6 +266,9 @@ private:
     bool _voiceEnabled=false;
     FlashStore* _stampFlash = nullptr;
     RustStampWork _destinationWork;
+#if RATSPEAK_STAMP_BENCH
+    StampBench _stampBench;
+#endif
     uint8_t _stampEndpoint = 0, _stampRead = 0, _stampDirty = 0;
     uint8_t _stampBytes[2][14] = {};
     bool _stampsProvided = false;

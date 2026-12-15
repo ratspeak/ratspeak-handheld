@@ -69,6 +69,9 @@ public:
     // The memo owner retains this storage ticket and calls storedMessage only
     // after durable admission. Existing receipt owners retire on admission.
     handheld::storage::Submission requestRetry(const handheld::storage::RecordKey&,uint32_t revision);
+    // Stop a message while its stamp is searched for; it stays as NOT_SENT.
+    handheld::outgoing::StopResult stopSending(const handheld::storage::RecordKey&);
+    size_t stampActivity(handheld::outgoing::StampActivity* out, size_t capacity) const;
     bool propagationBusy() const { return _relay.ticket.valid(); }
     void flushTickets(uint64_t now) { _tickets.flush(now, true); }
     RustPropagationInbox& inbox() { return _inbox; }
@@ -163,7 +166,7 @@ private:
         uint64_t born = 0, requestAt = 0, sentAt = 0, linkSince = 0;
         uint8_t node[16]{}, nodeKey[64]{}, transient[32]{}, preparedId[32]{};
         uint8_t recipientStamp[32]{}, nodeStamp[32]{}, packetHash[32]{};
-        uint32_t waitMs = 0, nodeOwner = 0;
+        uint32_t waitMs = 0, nodeOwner = 0, stampSince = 0; // millis() at the first stamp stage
         Stage stage = Stage::Select;
         uint16_t recipientCost = 0, nodeCost = 0, stampedCost = 0; // 8.8 fixed point
         bool prepared = false, verified = false, emitted = false, packet = false;
@@ -182,6 +185,7 @@ private:
     RelayWork _relay;
     RustStampWork _directWork;
     Ticket _directTicket;
+    uint32_t _directSince = 0;
     struct StampResult {
         uint8_t id[32]{}, stamp[32]{};
         uint16_t value = 0;

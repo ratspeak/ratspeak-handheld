@@ -13,7 +13,7 @@ public:
     static constexpr size_t PerFamily = 5;
     static constexpr size_t Capacity = PerFamily * 2;
     static_assert(Capacity == NodeViewCapacity, "UI snapshot must cover both bounded node families");
-    static constexpr uint16_t MaxStampCostFp = 20 * 256; // 8.8 fixed point
+    static constexpr uint16_t MaxStampCostFp = RS_HANDHELD_STAMP_COST_MAX_FP; // 8.8 fixed point
     static constexpr uint64_t MetadataAge = 24ULL * 60 * 60 * 1000;
     struct Node {
         uint64_t seen = 0, retryAt = 0, transferBytes = 0;

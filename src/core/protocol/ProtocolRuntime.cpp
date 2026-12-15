@@ -418,6 +418,9 @@ void ProtocolRuntime::loop() {
     if (!_ctx || !_nodeOpen) return;
     _pump.loop();
     if (pollRadioBeforeBlockingWork()) ensureDestinationStamp(0);
+#if RATSPEAK_STAMP_BENCH
+    _stampBench.poll(_clock.nowMs());
+#endif
     pollPathResponses();
     if ((_announceTiming & NormalPending) && int32_t(uint32_t(millis()) - _normalAnnouncePendingUntil) >= 0 &&
         pollRadioBeforeBlockingWork()) {
@@ -703,8 +706,8 @@ bool ProtocolRuntime::ensureDestinationStamp(uint8_t endpoint) {
             rs_handheld_rns_install_destination_stamp(_ctx, endpoint, result.stamp) == RS_HANDHELD_OK;
         if (ready) {
             holdDestinationStamp(endpoint, result.stamp);
-            Serial.printf("[STAMP] destination %u ready, attempts=%llu slice=%luus\n", unsigned(endpoint),
-                          (unsigned long long)result.attempts, (unsigned long)_destinationWork.maxSliceUs());
+            char what[16]; snprintf(what, sizeof what, "destination %u", unsigned(endpoint));
+            _destinationWork.logReady(what);
         }
         _destinationWork.reset();
         return ready;
@@ -798,8 +801,9 @@ ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
         Serial.println("[RUST] announce: backend not ready");
         return AnnounceResult::Failed;
     }
-    // Unstamped until the stamp is held; the search keeps going between announces.
-    ensureDestinationStamp(0);
+    // Held until the stamp exists, as upstream holds it; the search keeps going meanwhile
+    // and the deferred announce goes out within a second of the stamp.
+    if (!ensureDestinationStamp(0)) return AnnounceResult::Deferred;
     // Persist the independent 40-bit wire ordering value and any key rotation before building
     // the signed announce. Wall time/uptime only govern rotation; they are never conflated with
     // the on-wire logical counter. Same/backward wall time is coalesced and retried next second.
@@ -1108,6 +1112,21 @@ bool ProtocolRuntime::lxmfBeginRecordDelete(const handheld::storage::RecordKey& 
 }
 void ProtocolRuntime::lxmfFinishRecordDelete(const handheld::storage::RecordKey& key,const handheld::storage::Result& result) {
     handheld::assertDeviceOwner();if(_enginesUp) _lxmf.finishRecordDelete(key,result);
+}
+handheld::outgoing::StopResult ProtocolRuntime::lxmfStopSending(const handheld::storage::RecordKey& key) {
+    handheld::assertDeviceOwner();
+    return _enginesUp ? _lxmf.stopSending(key) : handheld::outgoing::StopResult::Busy;
+}
+handheld::storage::Submission ProtocolRuntime::lxmfRetry(const handheld::storage::RecordKey& key, uint32_t revision) {
+    handheld::assertDeviceOwner();
+    return _enginesUp ? _lxmf.requestRetry(key, revision) :
+        handheld::storage::Submission{{}, handheld::storage::Rejection::Unavailable};
+}
+void ProtocolRuntime::lxmfStoredMessage() {
+    handheld::assertDeviceOwner(); if (_enginesUp) _lxmf.storedMessage();
+}
+size_t ProtocolRuntime::lxmfStampActivity(handheld::outgoing::StampActivity* out, size_t capacity) const {
+    handheld::assertDeviceOwner(); return _enginesUp ? _lxmf.stampActivity(out, capacity) : 0;
 }
 bool ProtocolRuntime::lxmfBeginPeerDelete(const uint8_t peer[16]) {
     handheld::assertDeviceOwner();

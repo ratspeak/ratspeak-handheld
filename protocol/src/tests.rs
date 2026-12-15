@@ -428,6 +428,10 @@ fn announce_at(
             announce_order
         );
     }
+    // Vectors are unstamped announces: give a node-less fixture an unstamped node.
+    if unsafe { (*ctx).node.is_none() } {
+        Box::leak(open_transport_into(ctx, 0));
+    }
     let mut out = [0u8; 600];
     let mut out_len = 0usize;
     let mut dest = [0u8; 16];
@@ -459,7 +463,7 @@ fn announce(ctx: *mut RsHandheldRns, ratchet: *const [u8; 32], app: &[u8]) -> (V
 }
 
 #[test]
-fn announce_goes_unstamped_until_a_verified_destination_stamp_and_reuses_it() {
+fn announce_is_held_until_a_verified_destination_stamp_and_reuses_it() {
     use rns_lite_core::stamps::{NetworkStampSearch, Progress};
 
     let ctx = loaded_ctx();
@@ -492,21 +496,26 @@ fn announce_goes_unstamped_until_a_verified_destination_stamp_and_reuses_it() {
         unsafe { rs_handheld_rns_install_destination_stamp(ctx, 0, &[0; 14]) },
         RsHandheldStatus::ErrCrypto
     );
-    // While the stamp is searched for, announces go out unstamped.
-    let (payload, dest) = announce_at(
-        ctx,
-        &RNG_SEED,
-        UNIX_SECS,
-        core::ptr::null(),
-        &[0x92, 0xc0, 0xc0],
+    // While the stamp is searched for, announces are held.
+    let (mut out, mut len, mut dest) = ([0u8; 600], 0usize, [0u8; 16]);
+    assert_eq!(
+        unsafe {
+            rs_handheld_rns_announce(
+                ctx,
+                &RNG_SEED,
+                UNIX_SECS,
+                core::ptr::null(),
+                core::ptr::null(),
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut len,
+                &mut dest,
+            )
+        },
+        RsHandheldStatus::Pending
     );
-    let view = rns_lite_core::identity::AnnounceView::parse(
-        &payload,
-        false,
-        RS_HANDHELD_ANNOUNCE_MAX_APP_DATA,
-    )
-    .unwrap();
-    assert!(!view.check_stamp(&dest, target).stamped);
+    assert_eq!(len, 0);
     let mut search = NetworkStampSearch::new(&material, target, 4096).unwrap();
     let mut nonce = 0u32;
     let Progress::Complete { stamp, .. } = search.step(4096, |candidate| {
@@ -825,6 +834,15 @@ pub(super) fn open_transport_into(
         },
         RsHandheldStatus::Ok
     );
+    // Fixtures send unstamped announces and path requests; stamp enforcement
+    // and emission have their own tests on the default policy.
+    let node = unsafe { (*ctx).node.as_mut().unwrap().as_mut() };
+    let mut policy = node.stamp_policy();
+    policy.stamps_enforced = false;
+    policy.lr_stamps_enforced = false;
+    policy.stamp_prs = false;
+    policy.stamp_destinations = false;
+    node.set_stamp_policy(policy);
     buf
 }
 
@@ -1336,7 +1354,11 @@ fn propagation_announce_has_separate_event_and_never_resurrects_a_replay() {
     let _node = open_transport_into(ctx, 0);
     let id = LocalIdentity::from_private_key(&[0x67; 64]);
     let dest = id.destination_hash("lxmf.propagation");
-    let metadata = [0x97, 0xc2, 1, 0xc3, 0xcc, 255, 1, 0x93, 16, 3, 18, 0x80];
+    // LXMF 1.3.2 nodes carry their implementation name and version.
+    let metadata = [
+        0x97, 0xc2, 1, 0xc3, 0xcc, 255, 1, 0x93, 16, 3, 18, 0x82, 0xcc, 0xfe, 0xa1, b'r', 0, 0xa1,
+        b'1',
+    ];
     let mut data = [0; 600];
     let rh = compose_random_hash(&RNG_SEED, UNIX_SECS);
     let n = id
@@ -1523,7 +1545,8 @@ fn rrc_announce_has_separate_event_and_never_resurrects_a_replay() {
 #[test]
 fn propagation_metadata_ffi_has_bounded_names_and_atomic_outputs() {
     let bytes = [
-        0x97, 0xc2, 1, 0xc3, 1, 1, 0x93, 16, 3, 18, 0x81, 1, 0xc4, 4, b'a', 0, b'b', 0x1b,
+        0x97, 0xc2, 1, 0xc3, 1, 1, 0x93, 16, 3, 18, 0x83, 1, 0xc4, 4, b'a', 0, b'b', 0x1b, 0xcc,
+        0xfe, 0xa1, b'r', 0, 0xa1, b'1',
     ];
     let mut node: RsHandheldPropagationNode = unsafe { std::mem::zeroed() };
     assert_eq!(
@@ -4893,4 +4916,68 @@ fn persistent_lxmf_field_scratch_is_bounded_and_reentrant_parse_is_refused() {
         drop(held);
         rs_handheld_rns_shutdown(context);
     }
+}
+
+#[test]
+fn inbound_link_requests_need_the_delivery_stamp_and_none_on_voice() {
+    use rns_lite_core::link::LinkRequestKeySearch;
+    use rns_lite_core::stamps::Progress;
+
+    let ctx = loaded_ctx();
+    let _node = open_transport_into(ctx, 0);
+    let node = unsafe { (*ctx).node.as_mut().unwrap().as_mut() };
+    node.set_stamp_policy(rns_lite_core::stamps::StampPolicy::DEFAULT);
+    assert_eq!(
+        unsafe { rs_handheld_voice_enable(ctx, 1) },
+        RsHandheldStatus::Ok
+    );
+    let id = unsafe { (*ctx).identity.as_ref().unwrap() };
+    let delivery = id.lxmf_delivery_hash();
+    let voice = id.destination_hash(VOICE_DESTINATION_NAME);
+    let request = |x: &[u8; 32], ed: &[u8; 32]| {
+        let mut req = [0u8; RS_HANDHELD_LINK_REQUEST_LEN];
+        let mut len = 0usize;
+        assert_eq!(
+            unsafe {
+                rs_handheld_rns_link_request_build(
+                    x,
+                    ed,
+                    1,
+                    500,
+                    req.as_mut_ptr(),
+                    req.len(),
+                    &mut len,
+                )
+            },
+            RsHandheldStatus::Ok
+        );
+        req
+    };
+    let check = |dest: &[u8; 16], req: &[u8]| unsafe {
+        rs_handheld_rns_link_request_check(ctx, dest, req.as_ptr(), req.len())
+    };
+    let ed = [0x44u8; 32];
+    let mut search = LinkRequestKeySearch::new(&delivery, &ed, 832).unwrap();
+    let mut seed = 0u8;
+    while !matches!(search.progress(), Progress::Complete { .. }) {
+        search.step(64, |candidate| {
+            *candidate = [seed; 32];
+            candidate[31] = candidate[31].wrapping_add(1);
+            seed = seed.wrapping_add(1);
+        });
+    }
+    let stamped = request(search.x25519_private_key().unwrap(), &ed);
+    assert_eq!(check(&delivery, &stamped), RsHandheldStatus::Ok);
+    let low = (0u8..=255)
+        .map(|b| request(&[b; 32], &ed))
+        .find(|req| !rns_lite_core::link::link_request_stamp_valid(&delivery, req, 832))
+        .unwrap();
+    assert_eq!(check(&delivery, &low), RsHandheldStatus::ErrCrypto);
+    assert_eq!(check(&voice, &low), RsHandheldStatus::Ok);
+    assert_eq!(check(&[0x55; 16], &low), RsHandheldStatus::ErrInvalidArg);
+    let mut policy = node.stamp_policy();
+    policy.lr_stamps_enforced = false;
+    node.set_stamp_policy(policy);
+    assert_eq!(check(&delivery, &low), RsHandheldStatus::Ok);
+    unsafe { rs_handheld_rns_shutdown(ctx) };
 }

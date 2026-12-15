@@ -97,9 +97,10 @@ void RustVoiceEngine::findRoute() {
         if(!permitted(_settings.route,route.interface_id)) _routeFailure=Code::RoutePolicyUnavailable;
         else if(!allowedProfiles(route.interface_id,route.hops)) _routeFailure=route.interface_id==0?Code::RfUnsupported:Code::RouteLost;
         else {
-            if(!initialise(false,route.interface_id,route.hops)) {terminate(Code::AudioUnavailable);return;}
             _d.links->openVoice(_destination,_publicKey,route,_link);
-            if(!_link.valid()) terminate(Code::Busy);
+            // A stamped Link request has no slot until its stamp is found; keep finding.
+            if(!_link.valid()) {if(!_d.links->voiceStamping(_destination)) terminate(Code::Busy);return;}
+            if(!initialise(false,route.interface_id,route.hops)) {terminate(Code::AudioUnavailable);return;}
             return;
         }
         rejected=route.interface_id;
@@ -269,6 +270,7 @@ void RustVoiceEngine::onVoicePacket(RustLinkManager::Handle h,const uint8_t* byt
         _lastInbound=now();
     }
 }
+void RustVoiceEngine::onVoiceSetupFailed() {if(_status.phase==Phase::Finding && !_link.valid()) terminate(Code::RouteLost);}
 void RustVoiceEngine::onVoiceClosed(RustLinkManager::Handle h) {if(same(h)) {_link={};terminate(Code::RouteLost);}}
 void RustVoiceEngine::onVoiceTransmit(RustLinkManager::Handle h,uint32_t token,bool started) {
     if(!same(h)) return;

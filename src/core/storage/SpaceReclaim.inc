@@ -10,7 +10,8 @@ bool sameRecord(const RecordKey& a, const RecordKey& b) {
 }
 
 bool MessageTransactions::removable(const RecordKey& key, const StoredRecordHeader& header, MessageDocument& document) {
-    if (!header.incoming && header.status != 4 && header.status != 9 && !messaging::failedStatus(header.status)) return false;
+    if (!header.incoming && header.status != 4 && header.status != 9 && !messaging::failedStatus(header.status) &&
+        !messaging::stoppedStatus(header.status)) return false;
     return !memoRetains(key, header, document.document()["memo_draft"] | uint32_t(0));
 }
 

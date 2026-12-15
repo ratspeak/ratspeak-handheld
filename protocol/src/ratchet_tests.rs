@@ -10,6 +10,8 @@ fn ctx_with_identity(prv: &[u8; PRIVATE_KEY_LENGTH]) -> *mut RsHandheldRns {
         unsafe { rs_handheld_rns_load_identity(ctx, prv) },
         RsHandheldStatus::Ok
     );
+    // Ratchet fixtures announce unstamped.
+    Box::leak(super::tests::open_transport_into(ctx, 0));
     ctx
 }
 

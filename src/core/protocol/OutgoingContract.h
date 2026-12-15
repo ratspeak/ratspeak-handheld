@@ -39,4 +39,13 @@ struct StatusView {
     bool pending = false, txSuppressed = false, stamping = false;
     LXMFStatus displayStatus() const { return stamping ? LXMFStatus::STAMPING : desired; }
 };
+// A stamp search a person may be waiting on; sinceMs is millis() when it began.
+struct StampActivity {
+    enum class Kind : uint8_t { None, Direct, Inbox };
+    storage::RecordKey key;
+    uint32_t sinceMs = 0;
+    Kind kind = Kind::None;
+};
+// Stop refuses once the stamp is found: the message is already on its way.
+enum class StopResult : uint8_t { Stopped, AlreadySending, Busy, Invalid };
 } // namespace handheld::outgoing

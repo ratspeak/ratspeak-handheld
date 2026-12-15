@@ -59,6 +59,12 @@ fn endpoint_material(id: &LocalIdentity, name: &str) -> [u8; 90] {
     )
 }
 
+/// The link cost an endpoint announces and requires: LXMF delivery's 3.25
+/// (`LXMRouter.DELIVERY_LINK_COST`); voice sets none.
+pub(super) fn endpoint_link_cost_fp(endpoint: u8) -> Option<u16> {
+    (endpoint == 0).then_some(lxmf_lite_core::propagation::DELIVERY_LINK_COST_FP)
+}
+
 pub(super) fn endpoint_stamp(
     ctx: &RsHandheldRns,
     endpoint: u8,
@@ -66,12 +72,11 @@ pub(super) fn endpoint_stamp(
     let policy = ctx.node.map_or(StampPolicy::DEFAULT, |node| {
         unsafe { node.as_ref() }.stamp_policy()
     });
-    let link_cost = if endpoint == 0 { Some(832) } else { None }; // LXMF delivery cost 3.25.
     match announce_stamping(
         &policy,
         ctx.destination_stamps[usize::from(endpoint)].as_ref(),
         None,
-        link_cost,
+        endpoint_link_cost_fp(endpoint),
     ) {
         AnnounceStamping::Unstamped => Ok(None),
         AnnounceStamping::Stamped(stamp) => Ok(Some(stamp)),
@@ -80,8 +85,8 @@ pub(super) fn endpoint_stamp(
 }
 
 /// `Pending` means no stamp is held yet: it publishes the public material and
-/// target for the firmware or a USB host to search. Announces go out
-/// unstamped meanwhile; `Ok` means they carry the held stamp.
+/// target for the firmware or a USB host to search. Announces are held
+/// meanwhile, as upstream holds them; `Ok` means they carry the held stamp.
 /// # Safety
 /// `ctx` is live, `material` and `cost_fp` are writable for their declared widths.
 #[unsafe(no_mangle)]
@@ -160,7 +165,8 @@ pub unsafe extern "C" fn rs_handheld_rns_install_destination_stamp(
 /// destination_hash). The caller builds the packet header and MUST set its context_flag iff
 /// `ratchet` is non-null.
 ///
-/// Returns `ErrNotReady` if no identity is loaded, `ErrCapacity` if `out` is too small or
+/// Returns `Pending` while the destination stamp is missing, `ErrNotReady` if no identity is
+/// loaded, `ErrCapacity` if `out` is too small or
 /// `app_data_len` exceeds `RS_HANDHELD_ANNOUNCE_MAX_APP_DATA`, `ErrInvalidArg` on null/contract
 /// violations.
 ///
@@ -229,8 +235,10 @@ pub unsafe extern "C" fn rs_handheld_rns_announce(
         };
         let out_slice = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
 
-        // Unstamped until a stamp is held: peers that do not enforce stamps still hear it.
-        let stamp = endpoint_stamp(unsafe { &*ctx }, 0).unwrap_or(None);
+        // Held until the stamp exists: stamp-enforcing peers drop an unstamped announce.
+        let Ok(stamp) = endpoint_stamp(unsafe { &*ctx }, 0) else {
+            return RsHandheldStatus::Pending;
+        };
         match id.create_announce_stamped(
             &name_hash(LXMF_DELIVERY_NAME),
             &random_hash,

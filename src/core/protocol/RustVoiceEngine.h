@@ -33,6 +33,7 @@ public:
     void onVoiceIdentity(RustLinkManager::Handle,const uint8_t[64]) override;
     void onVoicePacket(RustLinkManager::Handle,const uint8_t*,size_t) override;
     void onVoiceClosed(RustLinkManager::Handle) override;
+    void onVoiceSetupFailed() override;
     void onVoiceTransmit(RustLinkManager::Handle,uint32_t,bool) override;
 private:
     bool same(RustLinkManager::Handle) const;

@@ -74,19 +74,23 @@ typedef struct RsHandheldStamp rs_handheld_stamp_t;
 typedef struct rs_handheld_stamp_progress {
     uint64_t attempts;
     uint8_t stamp[32];
-    uint16_t completed_rounds, total_rounds;
     uint16_t value_fp; /* stamp value, 8.8 fixed point (256 per unit), saturated at 0xFFFF */
-    uint8_t state; /* 0 preparing, 1 searching, 2 complete, 3 exhausted, 4 cancelled */
+    uint8_t state; /* 1 searching, 2 complete, 3 exhausted, 4 cancelled */
 } rs_handheld_stamp_progress_t;
-/* kind: 0 recipient, 1 propagation. Fresh CSPRNG seed. cost_fp is 8.8 fixed point (256 per
- * unit), at most RS_HANDHELD_STAMP_COST_MAX_FP; attempts <=8388608.
+/* SHA-256 of one 64-byte block (material || nonce) on a hardware engine. */
+typedef void (*rs_handheld_sha256_block_fn)(const uint8_t *block, uint8_t *digest);
+/* Search over material (message or transient ID). Fresh CSPRNG seed. cost_fp is 8.8 fixed point
+ * (256 per unit), at most RS_HANDHELD_STAMP_COST_MAX_FP. A non-null hash runs each candidate
+ * through it; a found stamp is still checked in software. The caller bounds elapsed time.
  * Failure leaves *out unchanged. Serialize calls; buffers must be disjoint. */
-#define RS_HANDHELD_STAMP_COST_MAX_FP 5120u /* 20.0 */
-rs_handheld_status_t rs_handheld_stamp_create(const uint8_t material[32], uint8_t kind,
-    uint16_t cost_fp, const uint8_t seed[32], uint64_t attempt_limit, rs_handheld_stamp_t **out);
-/* At most 4 preparation rounds or 1024 nonces. Zero budgets inspect progress. */
-rs_handheld_status_t rs_handheld_stamp_step(rs_handheld_stamp_t *job, uint16_t rounds,
-    uint32_t attempts, rs_handheld_stamp_progress_t *out);
+#define RS_HANDHELD_STAMP_COST_MAX_FP 25600u /* 100.0, the most upstream generates */
+#define RS_HANDHELD_STAMP_STEP_MAX 16384u
+rs_handheld_status_t rs_handheld_stamp_create(const uint8_t material[32], uint16_t cost_fp,
+    const uint8_t seed[32], rs_handheld_sha256_block_fn hash, rs_handheld_stamp_t **out);
+/* At most RS_HANDHELD_STAMP_STEP_MAX nonces; zero inspects progress. ERR_INTERNAL: the
+ * hardware hash disagreed with software; destroy the job. */
+rs_handheld_status_t rs_handheld_stamp_step(rs_handheld_stamp_t *job, uint32_t attempts,
+    rs_handheld_stamp_progress_t *out);
 rs_handheld_status_t rs_handheld_stamp_cancel(rs_handheld_stamp_t *job);
 void rs_handheld_stamp_destroy(rs_handheld_stamp_t *job); /* null is a no-op */
 
@@ -241,7 +245,8 @@ rs_handheld_status_t rs_handheld_lxmf_delivery_cost(const uint8_t *data, size_t 
  * RS_HANDHELD_ERR_NOT_READY. Build a ratcheted packet with context_flag SET. app_data may be NULL
  * iff app_data_len == 0. `out` must NOT overlap any input buffer. RS_HANDHELD_ERR_NOT_READY if no
  * identity is loaded or the ratchet/state durability preconditions are not met;
- * RS_HANDHELD_ERR_CAPACITY if `out` is too small or app_data_len > RS_HANDHELD_ANNOUNCE_MAX_APP_DATA. */
+ * RS_HANDHELD_ERR_CAPACITY if `out` is too small or app_data_len > RS_HANDHELD_ANNOUNCE_MAX_APP_DATA;
+ * RS_HANDHELD_PENDING (nothing built) while the destination stamp is missing. */
 rs_handheld_status_t rs_handheld_rns_announce(const rs_handheld_rns_t *ctx,
                                     const uint8_t rng_seed[5], uint64_t announce_order,
                                     const uint8_t ratchet[32],
@@ -1012,6 +1017,12 @@ rs_handheld_status_t rs_handheld_rns_link_request_build(const uint8_t x25519_pri
 rs_handheld_status_t rs_handheld_rns_link_request_parse(const uint8_t *data, size_t data_len,
                                               uint8_t out_x25519_pub[32], uint8_t out_ed25519_pub[32],
                                               uint8_t *out_mode, uint32_t *out_mtu);
+
+/* RESPONDER: check a LINKREQUEST's stamp against its own endpoint's cost: 3.25 on lxmf.delivery,
+ * none on voice or while link-request stamps are not enforced. RS_HANDHELD_ERR_CRYPTO refuses it
+ * (send no proof); RS_HANDHELD_ERR_INVALID_ARG for any other destination. */
+rs_handheld_status_t rs_handheld_rns_link_request_check(const rs_handheld_rns_t *ctx,
+    const uint8_t destination[16], const uint8_t *request, size_t request_len);
 
 /* Compute the 16-byte link id from the destination hash + the LINKREQUEST payload (both peers must
  * agree on it; it salts the session key). Stateless. RS_HANDHELD_ERR_INVALID_ARG on NULL. */

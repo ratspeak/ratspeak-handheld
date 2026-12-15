@@ -1478,7 +1478,7 @@ pub unsafe extern "C" fn rs_handheld_rns_tick(
     })
 }
 
-/// Enable outgoing network stamps for this endpoint while retaining lenient ingress.
+/// Enable outgoing network stamps for this endpoint.
 /// # Safety
 /// `ctx` is live and owned by the calling task.
 #[unsafe(no_mangle)]

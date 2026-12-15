@@ -137,7 +137,18 @@ void RustLinkManager::failSetup(Link& l) {
     failedRoute.hops = l.hops;
     if (l.hasNextHop) memcpy(failedRoute.next_hop, l.nextHop, 16);
     closeLink(l);
-    if (l.owner == Owner::Delivery && _d.lxmf) _d.lxmf->onLinkSetupFailure(l.peerDest, failedRoute);
+    setupFailed(l.owner, l.peerDest, failedRoute);
+}
+
+void RustLinkManager::setupFailed(Owner owner, const uint8_t dest[16], const rs_handheld_route_t& route) {
+    if (owner == Owner::Delivery) { if (_d.lxmf) _d.lxmf->onLinkSetupFailure(dest, route); }
+    else if (owner == Owner::Rrc) { if (_rrcSink) _rrcSink->onRrcSetupFailed(); }
+    else if (_voiceSink) _voiceSink->onVoiceSetupFailed();
+}
+
+bool RustLinkManager::voiceStamping(const uint8_t dest[16]) const {
+    const auto& stamp = _linkStamps[uint8_t(Owner::Voice)];
+    return stamp.cost && !memcmp(stamp.destination, dest, 16);
 }
 
 void RustLinkManager::endAll() {
@@ -260,6 +271,7 @@ bool RustLinkManager::prepareLinkKeys(const uint8_t dest[16], const rs_handheld_
     stamp.touched = now;
     stamp.work.poll(now);
     if (stamp.work.state() == RustStampWork::State::Complete) {
+        stamp.work.logReady("link request");
         memcpy(x25519, stamp.work.progress().stamp, 32);
         memcpy(ed25519, stamp.edSeed, 32);
         stamp.reset();
@@ -268,7 +280,7 @@ bool RustLinkManager::prepareLinkKeys(const uint8_t dest[16], const rs_handheld_
     if (!stamp.work.busy() || now - stamp.started >= 60000) {
         Serial.println("[STAMP] Link request stamp failed");
         stamp.reset();
-        if (owner == Owner::Delivery && _d.lxmf) _d.lxmf->onLinkSetupFailure(dest, route);
+        setupFailed(owner, dest, route);
     }
     return false;
 }
@@ -481,6 +493,9 @@ void RustLinkManager::onLinkRequest(const rs_handheld_local_frame_t& f, uint8_t 
                                            nullptr) != RS_HANDHELD_OK) {
         return;
     }
+    // A request below this endpoint's link cost gets no proof (Link.validate_request).
+    if (rs_handheld_rns_link_request_check(_d.ctx, f.destination_hash, f.payload, f.payload_len) != RS_HANDHELD_OK)
+        return;
     uint8_t linkId[16];
     if (rs_handheld_rns_link_id(f.destination_hash, f.payload, f.payload_len, linkId) != RS_HANDHELD_OK) {
         return;
