@@ -17,6 +17,11 @@ public:
            bool tcxo = true, bool dio2_as_rf_switch = true);
 
     // --- Lifecycle ---
+#if defined(RSATTAKY)
+    // A board that identifies its radio module at start-up selects the clock
+    // source and receive-enable pin here, before begin().
+    void configureModule(bool tcxo, int rxen) { _tcxo = tcxo; _rxen = rxen; }
+#endif
     bool begin(uint32_t frequency);
     void end();
 

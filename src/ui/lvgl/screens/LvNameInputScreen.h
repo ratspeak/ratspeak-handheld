@@ -8,6 +8,12 @@ public:
     void createUI(lv_obj_t* parent) override;
     bool handleKey(const KeyEvent& event) override;
     const char* title() const override { return "Setup"; }
+#if defined(RSATTAKY)
+    ScreenKeyboard::TextField textField() const override {
+        if (!_textarea || _saving) return {};
+        return {"Display name (optional)", lv_textarea_get_text(_textarea), ScreenKeyboard::Mode::Setup};
+    }
+#endif
 
     void setDoneCallback(std::function<void(const String&)> cb) { _doneCb = cb; }
     void onEnter() override { _enterTime = millis(); }

@@ -24,6 +24,13 @@ public:
     bool handleKey(const KeyEvent&) override;
     bool handleLongPress() override;
     const char* title() const override { return "Messages"; }
+#if defined(RSATTAKY)
+    ScreenKeyboard::TextField textField() const override {
+        if (!_rrcText || !_rrc.form()) return {};
+        return {_rrc.heading(), lv_textarea_get_text(_rrcText), ScreenKeyboard::Mode::Form,
+                _rrc.navigation.page() == handheld::ui::RrcNavigation::Page::RoomKey};
+    }
+#endif
 
 private:
     void switchFamily(bool direct);

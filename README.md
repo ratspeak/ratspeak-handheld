@@ -176,6 +176,31 @@ toolchain is not required.
 
 M9 builds Standalone only and does not require Arduino CLI.
 
+### Attaky Mesh (Standalone)
+
+Junior Pocket and Mesh Deck Pager 1W 6X share one local PlatformIO build.
+Install Python 3.12+, the Python build requirements, `curl`, and an Espressif
+Rust `esp` toolchain with `rust-src`. Load its environment and run
+`pio run -e attaky`. This builds the messaging bridge from two checksum-pinned
+Lite archives without rsLXST. Voice, Launcher and RNode are unavailable.
+
+Back up internal files and identities before flashing. First boot may reformat
+storage. The factory image is `.pio/build/attaky/attaky-standalone-factory.bin`.
+For an unverified module, check the oscillator and SD select wiring first.
+A pull-up on a crystal-based prototype could be mistaken for a Pager. To
+sample the identification pin without starting the radio or mounting storage:
+
+```bash
+PLATFORMIO_BUILD_DIR=.pio/probe-only PLATFORMIO_BUILD_FLAGS=-DATTAKY_LORA_PROBE_ONLY=1 pio run -e attaky
+```
+
+At 115200 baud, expect `000` for LoRa/GPS or `111` for Pager. Each boot
+reports one cached result. Investigate unexpected readings before continuing.
+
+Without a physical keyboard, tap the chat field to type. Incoming messages
+flash the Core LED even with the display off. On Pager, enable **Audio Alerts**
+for sound and vibration. Set volume to zero for vibration only.
+
 ## License
 
 The standalone firmware, launcher, and tools are licensed under the
