@@ -23,6 +23,7 @@ public:
         Deferred,
         BaseKey,
         Ratcheted,
+        StorageRetry, // Persisting failed (flash busy): retry soon rather than drop the ratchet.
     };
 
     // Restore the signed identity ring/order state and the shared public peer table. Call AFTER
@@ -31,7 +32,8 @@ public:
                uint64_t wallSecs, uint64_t uptimeMs);
 
     // Transactionally persist the next wire-order value and any due ratchet change. Deferred
-    // means wall order did not advance; BaseKey is the explicit persistence-failure fallback;
+    // means wall order did not advance; StorageRetry means a write failed and the announce
+    // waits; BaseKey is the explicit fallback once writes keep failing for PersistRetryMs;
     // Ratcheted returns an exact durably committed public key and order.
     AnnounceMode prepareAnnounce(rs_handheld_rns_t* ctx, uint64_t wallSecs, uint64_t uptimeMs,
                                  uint64_t& outWireValue, uint8_t outPub[32]);
@@ -54,15 +56,20 @@ public:
 
 private:
     static constexpr uint8_t HAVE_PUB = 1;
+    static constexpr uint64_t PersistRetryMs = 60000;
+    AnnounceMode persistFailed(const char* what, bool writeFailed, uint64_t uptimeMs);
+    uint64_t _persistFailingSince = 0;
+    bool _persistFailing = false;
     static constexpr uint8_t PEERS_DIRTY = 2;
     enum class PreparedKind : uint8_t { Ring = 4, AnnounceState = 8, Peers = 16 };
 
     bool restoreRing(rs_handheld_rns_t* ctx);
     bool restoreAnnounceState(rs_handheld_rns_t* ctx);
     bool restorePeers(rs_handheld_rns_t* ctx, uint64_t wallSecs, uint64_t uptimeMs);
+    // `writeFailed` tells a failed write (worth retrying) from a rejected readback or commit.
     bool writePreparedAndCommit(rs_handheld_rns_t* ctx, const char* path, size_t len,
                                 PreparedKind kind, uint64_t& outWireValue,
-                                uint8_t outPub[32]);
+                                uint8_t outPub[32], bool& writeFailed);
     bool quarantine(const char* path, const char* label, PreparedKind kind);
     static void secureZero(uint8_t* data, size_t len);
     static uint64_t fingerprint(const uint8_t* data, size_t len);

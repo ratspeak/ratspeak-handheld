@@ -186,7 +186,9 @@ void RustRatchetStore::begin(FlashStore* flash, rs_handheld_rns_t* ctx,
 
 bool RustRatchetStore::writePreparedAndCommit(rs_handheld_rns_t* ctx, const char* path,
                                               size_t len, PreparedKind kind,
-                                              uint64_t& outWireValue, uint8_t outPub[32]) {
+                                              uint64_t& outWireValue, uint8_t outPub[32],
+                                              bool& writeFailed) {
+    writeFailed = false;
     if (!_flash || !ctx || !path || len == 0 || len > sizeof(_blob) ||
         (_flags & static_cast<uint8_t>(kind))) {
         secureZero(_blob, sizeof(_blob));
@@ -194,6 +196,7 @@ bool RustRatchetStore::writePreparedAndCommit(rs_handheld_rns_t* ctx, const char
     }
     if (!_flash->writeAtomic(path, _blob, len)) {
         secureZero(_blob, sizeof(_blob));
+        writeFailed = true;
         return false;
     }
 
@@ -253,11 +256,11 @@ RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
         secureZero(_blob, sizeof(_blob));
         return AnnounceMode::Deferred;
     }
+    bool writeFailed = false;
     if (stateLen != RS_HANDHELD_ANNOUNCE_STATE_BLOB_MAX ||
         !writePreparedAndCommit(ctx, _announceStatePath, stateLen,
-                                PreparedKind::AnnounceState, outWireValue, outPub)) {
-        Serial.println("[RUST] announce-order persist/verify FAILED; announcing base-key");
-        return AnnounceMode::BaseKey;
+                                PreparedKind::AnnounceState, outWireValue, outPub, writeFailed)) {
+        return persistFailed("announce-order", writeFailed, uptimeMs);
     }
 
     uint8_t entropy[32];
@@ -286,6 +289,7 @@ RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
         }
         memcpy(_persistedPub, outPub, 32);
         _flags |= HAVE_PUB;
+        _persistFailing = false;
         return AnnounceMode::Ratcheted;
     }
 
@@ -293,17 +297,35 @@ RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
          action != RS_HANDHELD_RATCHET_PREP_ROTATED) ||
         ringLen == 0 ||
         !writePreparedAndCommit(ctx, _ringPath, ringLen, PreparedKind::Ring,
-                                outWireValue, outPub)) {
-        Serial.println("[RUST] ratchet persist/verify FAILED; announcing base-key");
-        return AnnounceMode::BaseKey;
+                                outWireValue, outPub, writeFailed)) {
+        return persistFailed("ratchet", writeFailed, uptimeMs);
     }
 
     memcpy(_persistedPub, outPub, 32);
     _flags |= HAVE_PUB;
+    _persistFailing = false;
     Serial.println(action == RS_HANDHELD_RATCHET_PREP_ROTATED
                        ? "[RUST] ratchet rotated + durably committed"
                        : "[RUST] ratchet metadata durably committed");
     return AnnounceMode::Ratcheted;
+}
+
+// A failed write (flash held by the storage worker at start-up, or a voice capture) is retried
+// rather than answered with an unratcheted announce. A rejected or corrupt candidate is
+// quarantined and falls back at once; so do writes that keep failing, to stay reachable.
+RustRatchetStore::AnnounceMode RustRatchetStore::persistFailed(const char* what, bool writeFailed,
+                                                               uint64_t uptimeMs) {
+    if (!writeFailed) {
+        Serial.printf("[RUST] %s persist/verify FAILED; announcing base-key\n", what);
+        return AnnounceMode::BaseKey;
+    }
+    if (!_persistFailing) {
+        _persistFailing = true; _persistFailingSince = uptimeMs;
+        Serial.printf("[RUST] %s persist failed; announce waits for storage\n", what);
+    }
+    if (uptimeMs - _persistFailingSince < PersistRetryMs) return AnnounceMode::StorageRetry;
+    Serial.printf("[RUST] %s persist failing for 60 s; announcing base-key\n", what);
+    return AnnounceMode::BaseKey;
 }
 
 bool RustRatchetStore::rememberPeer(rs_handheld_rns_t* ctx,

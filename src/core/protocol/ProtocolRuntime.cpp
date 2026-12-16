@@ -816,6 +816,7 @@ ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
         Serial.println("[RUST] announce coalesced until wire time advances");
         return AnnounceResult::Deferred;
     }
+    if (mode == RustRatchetStore::AnnounceMode::StorageRetry) return AnnounceResult::Deferred;
     const bool haveRatchet = mode == RustRatchetStore::AnnounceMode::Ratcheted;
     uint8_t rngSeed[5];
     RustEntropy::fill(rngSeed, sizeof(rngSeed));
