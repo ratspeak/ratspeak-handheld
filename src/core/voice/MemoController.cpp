@@ -1,6 +1,7 @@
 #include "MemoController.h"
 #include "storage/MessageStore.h"
 #include <algorithm>
+#include <new>
 #include <cstring>
 
 namespace handheld::memo {
@@ -30,8 +31,13 @@ void Controller::phase(Phase value,Code code) {
     _status.phase=value;_status.reason=code;
     if(_status.revision<UINT32_MAX) ++_status.revision;
 }
+void Controller::dropClip() {
+    if(_clip) {volatile uint8_t* bytes=_clip;for(uint16_t i=0;i<_clipLength;++i) bytes[i]=0;}
+    delete[] _clip;_clip=nullptr;_clipStart=_clipLength=0;
+}
+Controller::~Controller() {dropClip();}
 void Controller::review(Code code) {
-    _recording=false;_stopping=_pausing=false;_resumeFrame=0;_packet={};
+    _recording=false;_stopping=_pausing=false;_resumeFrame=0;_packet={};dropClip();
     _status.draftRevision=_draft.revision;
     if(!_status.fromMessage) _status.length=_draft.state==sm::State::Ready?_draft.length:0;
     _status.frames=_status.length/sm::FrameBytes;
@@ -127,12 +133,12 @@ Code Controller::play(uint32_t epoch) {
     if(!_status.length || _status.length>sm::PlaybackBytes || _status.length%sm::FrameBytes ||
         (_status.fromMessage && (_media.mode!=sm::Mode || _media.state!=1))) return Code::UnsupportedAudio;
     if(epoch==UINT32_MAX || epoch!=_d.audio->cancellationEpoch()) return Code::Stale;
-    _epoch=epoch;_offset=0;_started=_now;_packet={};_stopping=false;_recording=false;
+    _epoch=epoch;_offset=0;_started=_now;_packet={};dropClip();_stopping=false;_recording=false;
     _resumeFrame=_status.phase==Phase::Paused?uint16_t(_status.frames):0;
     _status.frames=_resumeFrame;_pausing=false;phase(Phase::Playing);return Code::Ok;
 }
 void Controller::fail(Code code) {
-    _playOnOpen=false;
+    _playOnOpen=false;dropClip();
     if(_failure==Code::Ok) _failure=code;
     _stopping=true;
     if(_audioOwned) _d.audio->stop();
@@ -169,10 +175,14 @@ void Controller::submit() {
     case Work::Clear: case Work::ClearReplace: submission=_d.store->requestMemo(Op::MemoClear,command);break;
     case Work::Message: submission=_d.store->requestRecord(key(),0,sizeof(storage::StoredRecordHeader));break;
     case Work::Retry: submission=_d.retry(_d.context,key(),_recordRevision);break;
-    case Work::Clip:
+    case Work::Clip: {
+        // The whole rest of the clip in one read: playback then never touches flash, whose reads
+        // stall the decoder's code fetches on the other core.
+        const auto rest=uint16_t(_status.length-_offset);
         command.offset=_offset;
-        submission=_status.fromMessage?_d.store->requestAudio(key(),_offset,sizeof(storage::StoredRecordHeader)+80):
-            _d.store->requestMemo(Op::MemoRead,command,nullptr,0,sizeof(sm::Snapshot)+80);break;
+        submission=_status.fromMessage?_d.store->requestAudio(key(),_offset,sizeof(storage::StoredRecordHeader)+rest):
+            _d.store->requestMemo(Op::MemoRead,command,nullptr,0,sizeof(sm::Snapshot)+rest);break;
+    }
     case Work::None: return;
     }
     if(submission.accepted()) {_ticket=submission.ticket;return;}
@@ -227,13 +237,16 @@ void Controller::settle() {
     }
     if(valid && operation==Work::Clip && !_stopping) {
         const size_t length=result.length-prefix;
-        valid=length && length<=80 && !(length%sm::FrameBytes) && _offset+length<=_status.length &&
+        valid=length && !(length%sm::FrameBytes) && _offset+length==_status.length &&
             result.nextOffset==_offset+length;
         valid=valid && (message?!memcmp(&header.audio,&_media,sizeof(_media)):
             snapshot.revision==_draft.revision && snapshot.state==sm::State::Ready && snapshot.length==_status.length);
         if(valid) {
-            _packet={};_packet.generation=_status.generation;_packet.length=length;
-            valid=_d.store->readPayload(_ticket,_packet.bytes,length,prefix);
+            dropClip();
+            _clip=new(std::nothrow) uint8_t[length];
+            if(!_clip) {_d.store->releaseResult(_ticket);_ticket={};_work=Work::None;fail(Code::NoMemory);return;}
+            _clipStart=uint16_t(_offset);_clipLength=uint16_t(length);
+            valid=_d.store->readPayload(_ticket,_clip,length,prefix);
         }
     }
     _d.store->releaseResult(_ticket);_ticket={};_work=Work::None;
@@ -347,10 +360,15 @@ void Controller::audio() {
         if(!_stopping && _failure==Code::Ok && _packet.length && _d.audio->receive(_packet)) {
             _offset+=_packet.length;_packet={};
         }
-        if(!_stopping && _failure==Code::Ok && !_packet.length && !_ticket.valid() && _work==Work::None && _offset<_status.length)
+        if(!_packet.length && _clip && _offset>=_clipStart && _offset<_clipStart+_clipLength) {
+            _packet={};_packet.generation=_status.generation;
+            _packet.length=uint16_t(std::min<size_t>(80,_clipStart+_clipLength-_offset));
+            memcpy(_packet.bytes,_clip+(_offset-_clipStart),_packet.length);
+        }
+        if(!_stopping && _failure==Code::Ok && !_packet.length && !_clip && !_ticket.valid() && _work==Work::None && _offset<_status.length)
             _work=Work::Clip;
         if(status.finished && !_ticket.valid()) {
-            _work=Work::None;_packet={};_playedFrames=uint16_t(status.frames);
+            _work=Work::None;_packet={};_playedFrames=uint16_t(status.frames);dropClip();
             if(_d.audio->drained()) {
                 _audioOwned=false;
                 if((_pausing || _resumeFrame) && !_closed && _status.frames<_status.length/sm::FrameBytes) {

@@ -16,6 +16,10 @@ public:
         void (*sent)(void*, const storage::RecordKey&) = nullptr;
         storage::Submission (*retry)(void*,const storage::RecordKey&,uint32_t) = nullptr;
     };
+    Controller() = default;
+    Controller(const Controller&) = delete;
+    Controller& operator=(const Controller&) = delete;
+    ~Controller();
     void begin(const Deps&, const uint8_t local[16], uint8_t volume);
     Code command(const Command&, storage::memo::Command sendContext = {});
     void poll(uint64_t now);
@@ -50,7 +54,9 @@ private:
     Work _work = Work::None;
     messaging::DeliveryPolicy _policy = messaging::DeliveryPolicy::DirectOnly;
     Code _failure = Code::Ok;
-    uint16_t _resumeFrame = 0, _appending = 0, _playedFrames = 0;
+    uint16_t _resumeFrame = 0, _appending = 0, _playedFrames = 0, _clipStart = 0, _clipLength = 0;
+    uint8_t* _clip = nullptr; // The clip being played, read once from storage; freed at its end.
+    void dropClip();
     uint8_t _configuredVolume = 70;
     bool _accepting = false, _audioOwned = false, _recording = false, _stopping = false, _closed = false;
     bool _conversation = false, _ending = false, _pausing = false, _playOnOpen = false, _sealed = false;
