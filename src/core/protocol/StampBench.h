@@ -50,28 +50,36 @@ public:
         const uint16_t cost = link ? LinkCostFp : InboxCostFp;
         Serial.printf("[STAMP-BENCH] {\"round\":%u,\"variant\":\"%c\",\"kind\":\"%s\",\"cost\":%u.%02u,\"sha\":\"%s\","
                       "\"result\":\"%s\",\"attempts\":%llu,\"attempts_core1\":%lu,\"elapsed_ms\":%llu,\"rate\":%llu,"
-                      "\"slice_us\":%lu,\"stack_free\":%lu}\n",
+                      "\"slice_us\":%lu,\"stack_free\":%s}\n",
                       unsigned(_round + 1), variant(), link ? "link" : "inbox", unsigned(cost / 256),
                       unsigned((cost % 256) * 100 / 256),
                       dual ? "hw+iram" : RustStampWork::hashName(_work.usedHash()), done ? "complete" : "failed",
                       (unsigned long long)attempts, (unsigned long)otherAttempts, (unsigned long long)elapsed,
                       (unsigned long long)(attempts * 1000 / elapsed), (unsigned long)_work.maxSliceUs(),
-                      (unsigned long)RustStampWork::stackFree(link ? RustStampWork::Kind::Link : RustStampWork::Kind::Propagation));
+                      stackFree(link ? RustStampWork::Kind::Link : RustStampWork::Kind::Propagation).text);
         _work.reset(); _other.reset();
         if (advance()) next(now);
     }
 private:
+    struct StackText { char text[12]; };
+    // Lowest free stamp-worker stack for a kind; null when that kind has not run since boot.
+    static StackText stackFree(RustStampWork::Kind kind) {
+        StackText out; const uint32_t free = RustStampWork::stackFree(kind);
+        if (free == UINT32_MAX) snprintf(out.text, sizeof out.text, "null");
+        else snprintf(out.text, sizeof out.text, "%lu", (unsigned long)free);
+        return out;
+    }
     char variant() const { return _order[_index]; }
     bool advance() {
         if (++_index == _count) {
             _index = 0;
             if (++_round >= _rounds) {
                 _active = false;
-                Serial.printf("[STAMP-BENCH] {\"done\":true,\"stack_free\":{\"message\":%lu,\"destination\":%lu,\"link\":%lu},"
+                Serial.printf("[STAMP-BENCH] {\"done\":true,\"stack_free\":{\"message\":%s,\"destination\":%s,\"link\":%s},"
                               "\"stack\":%u}\n",
-                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Propagation),
-                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Destination),
-                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Link),
+                              stackFree(RustStampWork::Kind::Propagation).text,
+                              stackFree(RustStampWork::Kind::Destination).text,
+                              stackFree(RustStampWork::Kind::Link).text,
                               unsigned(handheld::ResourceBudget::StampWorkerStack));
                 return false;
             }
