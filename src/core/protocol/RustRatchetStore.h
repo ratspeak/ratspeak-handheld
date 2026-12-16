@@ -32,8 +32,8 @@ public:
                uint64_t wallSecs, uint64_t uptimeMs);
 
     // Transactionally persist the next wire-order value and any due ratchet change. Deferred
-    // means wall order did not advance; StorageRetry means a write failed and the announce
-    // waits; BaseKey is the explicit fallback once writes keep failing for PersistRetryMs;
+    // means wall order did not advance; StorageRetry means a write or its readback was refused
+    // and the announce waits; BaseKey is the explicit fallback once that lasts PersistRetryMs;
     // Ratcheted returns an exact durably committed public key and order.
     AnnounceMode prepareAnnounce(rs_handheld_rns_t* ctx, uint64_t wallSecs, uint64_t uptimeMs,
                                  uint64_t& outWireValue, uint8_t outPub[32]);
@@ -57,19 +57,23 @@ public:
 private:
     static constexpr uint8_t HAVE_PUB = 1;
     static constexpr uint64_t PersistRetryMs = 60000;
-    AnnounceMode persistFailed(const char* what, bool writeFailed, uint64_t uptimeMs);
-    uint64_t _persistFailingSince = 0;
-    bool _persistFailing = false;
     static constexpr uint8_t PEERS_DIRTY = 2;
     enum class PreparedKind : uint8_t { Ring = 4, AnnounceState = 8, Peers = 16 };
+    // Storage: the write or its readback was refused (flash busy, unreadable). Mismatch: the
+    // readback was read but differs from what was written, or the commit rejected it.
+    enum class Persist : uint8_t { Committed, Invalid, Storage, Mismatch };
+    AnnounceMode persistFailed(const char* what, Persist outcome, const char* path,
+                               PreparedKind kind, uint64_t uptimeMs);
+    // A mismatch is written again once before its file is quarantined.
+    bool mismatchAgain(bool& retried, const char* path, const char* label, PreparedKind kind);
+    uint64_t _persistFailingSince = 0;
+    bool _persistFailing = false, _announceMismatch = false, _peerMismatch = false;
 
     bool restoreRing(rs_handheld_rns_t* ctx);
     bool restoreAnnounceState(rs_handheld_rns_t* ctx);
     bool restorePeers(rs_handheld_rns_t* ctx, uint64_t wallSecs, uint64_t uptimeMs);
-    // `writeFailed` tells a failed write (worth retrying) from a rejected readback or commit.
-    bool writePreparedAndCommit(rs_handheld_rns_t* ctx, const char* path, size_t len,
-                                PreparedKind kind, uint64_t& outWireValue,
-                                uint8_t outPub[32], bool& writeFailed);
+    Persist writePreparedAndCommit(rs_handheld_rns_t* ctx, const char* path, size_t len,
+                                   PreparedKind kind, uint64_t& outWireValue, uint8_t outPub[32]);
     bool quarantine(const char* path, const char* label, PreparedKind kind);
     static void secureZero(uint8_t* data, size_t len);
     static uint64_t fingerprint(const uint8_t* data, size_t len);

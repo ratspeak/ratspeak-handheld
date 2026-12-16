@@ -184,31 +184,32 @@ void RustRatchetStore::begin(FlashStore* flash, rs_handheld_rns_t* ctx,
     restorePeers(ctx, wallSecs, uptimeMs);
 }
 
-bool RustRatchetStore::writePreparedAndCommit(rs_handheld_rns_t* ctx, const char* path,
-                                              size_t len, PreparedKind kind,
-                                              uint64_t& outWireValue, uint8_t outPub[32],
-                                              bool& writeFailed) {
-    writeFailed = false;
+RustRatchetStore::Persist RustRatchetStore::writePreparedAndCommit(
+    rs_handheld_rns_t* ctx, const char* path, size_t len, PreparedKind kind,
+    uint64_t& outWireValue, uint8_t outPub[32]) {
     if (!_flash || !ctx || !path || len == 0 || len > sizeof(_blob) ||
         (_flags & static_cast<uint8_t>(kind))) {
         secureZero(_blob, sizeof(_blob));
-        return false;
+        return Persist::Invalid;
     }
     if (!_flash->writeAtomic(path, _blob, len)) {
         secureZero(_blob, sizeof(_blob));
-        writeFailed = true;
-        return false;
+        return Persist::Storage;
     }
 
     // Commit from a fresh, complete read of the promoted primary. The Rust side checks the
     // identity signature and the exact candidate digest prepared earlier, so neither a torn
-    // write nor a different valid older blob can become advertisable.
+    // write nor a different valid older blob can become advertisable. A refused read says
+    // nothing about the file and is retried like a refused write.
     secureZero(_blob, sizeof(_blob));
     size_t readLen = 0;
-    if (!_flash->readFileFully(path, _blob, sizeof(_blob), readLen) || readLen != len) {
+    if (!_flash->readFileFully(path, _blob, sizeof(_blob), readLen)) {
         secureZero(_blob, sizeof(_blob));
-        quarantine(path, kind == PreparedKind::Ring ? "ratchet ring" : "announce-order", kind);
-        return false;
+        return Persist::Storage;
+    }
+    if (readLen != len) {
+        secureZero(_blob, sizeof(_blob));
+        return Persist::Mismatch;
     }
 
     rs_handheld_status_t st;
@@ -222,10 +223,9 @@ bool RustRatchetStore::writePreparedAndCommit(rs_handheld_rns_t* ctx, const char
         Serial.printf("[RUST] persisted %s candidate rejected on commit (%d)\n",
                       kind == PreparedKind::Ring ? "ratchet" : "announce-order",
                       static_cast<int>(st));
-        quarantine(path, kind == PreparedKind::Ring ? "ratchet ring" : "announce-order", kind);
-        return false;
+        return Persist::Mismatch;
     }
-    return true;
+    return Persist::Committed;
 }
 
 RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
@@ -256,12 +256,12 @@ RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
         secureZero(_blob, sizeof(_blob));
         return AnnounceMode::Deferred;
     }
-    bool writeFailed = false;
-    if (stateLen != RS_HANDHELD_ANNOUNCE_STATE_BLOB_MAX ||
-        !writePreparedAndCommit(ctx, _announceStatePath, stateLen,
-                                PreparedKind::AnnounceState, outWireValue, outPub, writeFailed)) {
-        return persistFailed("announce-order", writeFailed, uptimeMs);
-    }
+    const Persist state = stateLen == RS_HANDHELD_ANNOUNCE_STATE_BLOB_MAX
+        ? writePreparedAndCommit(ctx, _announceStatePath, stateLen, PreparedKind::AnnounceState,
+                                 outWireValue, outPub)
+        : Persist::Invalid;
+    if (state != Persist::Committed)
+        return persistFailed("announce-order", state, _announceStatePath, PreparedKind::AnnounceState, uptimeMs);
 
     uint8_t entropy[32];
     RustEntropy::fill(entropy, sizeof(entropy));
@@ -289,33 +289,49 @@ RustRatchetStore::AnnounceMode RustRatchetStore::prepareAnnounce(
         }
         memcpy(_persistedPub, outPub, 32);
         _flags |= HAVE_PUB;
-        _persistFailing = false;
+        _persistFailing = _announceMismatch = false;
         return AnnounceMode::Ratcheted;
     }
 
-    if ((action != RS_HANDHELD_RATCHET_PREP_PERSIST_METADATA &&
-         action != RS_HANDHELD_RATCHET_PREP_ROTATED) ||
-        ringLen == 0 ||
-        !writePreparedAndCommit(ctx, _ringPath, ringLen, PreparedKind::Ring,
-                                outWireValue, outPub, writeFailed)) {
-        return persistFailed("ratchet", writeFailed, uptimeMs);
-    }
+    const Persist ring = (action == RS_HANDHELD_RATCHET_PREP_PERSIST_METADATA ||
+                          action == RS_HANDHELD_RATCHET_PREP_ROTATED) && ringLen != 0
+        ? writePreparedAndCommit(ctx, _ringPath, ringLen, PreparedKind::Ring, outWireValue, outPub)
+        : Persist::Invalid;
+    if (ring != Persist::Committed)
+        return persistFailed("ratchet", ring, _ringPath, PreparedKind::Ring, uptimeMs);
 
     memcpy(_persistedPub, outPub, 32);
     _flags |= HAVE_PUB;
-    _persistFailing = false;
+    _persistFailing = _announceMismatch = false;
     Serial.println(action == RS_HANDHELD_RATCHET_PREP_ROTATED
                        ? "[RUST] ratchet rotated + durably committed"
                        : "[RUST] ratchet metadata durably committed");
     return AnnounceMode::Ratcheted;
 }
 
-// A failed write (flash held by the storage worker at start-up, or a voice capture) is retried
-// rather than answered with an unratcheted announce. A rejected or corrupt candidate is
-// quarantined and falls back at once; so do writes that keep failing, to stay reachable.
-RustRatchetStore::AnnounceMode RustRatchetStore::persistFailed(const char* what, bool writeFailed,
+bool RustRatchetStore::mismatchAgain(bool& retried, const char* path, const char* label,
+                                     PreparedKind kind) {
+    if (!retried) {
+        retried = true;
+        Serial.printf("[RUST] %s readback differs from the write; writing it again\n", label);
+        return true;
+    }
+    retried = false;
+    quarantine(path, label, kind);
+    return false;
+}
+
+// A refused write or readback (flash held by the storage worker at start-up, or a voice capture)
+// is retried rather than answered with an unratcheted announce, falling back only after
+// PersistRetryMs to stay reachable. A readback that differs is written again once, then
+// quarantined, and falls back at once.
+RustRatchetStore::AnnounceMode RustRatchetStore::persistFailed(const char* what, Persist outcome,
+                                                               const char* path, PreparedKind kind,
                                                                uint64_t uptimeMs) {
-    if (!writeFailed) {
+    if (outcome == Persist::Mismatch &&
+        mismatchAgain(_announceMismatch, path, kind == PreparedKind::Ring ? "ratchet ring" : "announce-order", kind))
+        return AnnounceMode::StorageRetry;
+    if (outcome != Persist::Storage) {
         Serial.printf("[RUST] %s persist/verify FAILED; announcing base-key\n", what);
         return AnnounceMode::BaseKey;
     }
@@ -368,15 +384,21 @@ bool RustRatchetStore::flushPeers(rs_handheld_rns_t* ctx, uint32_t nowMs, bool f
     }
     secureZero(_blob, sizeof(_blob));
     size_t readLen = 0;
-    const bool verified = _flash->readFileFully(PATH_PEERS, _blob,
-                                                RS_HANDHELD_PEER_RATCHETS_BLOB_MAX, readLen) &&
-                          readLen == len && fingerprint(_blob, readLen) == expected;
+    // A refused readback leaves the table dirty for the next save; only a differing one counts.
+    if (!_flash->readFileFully(PATH_PEERS, _blob, RS_HANDHELD_PEER_RATCHETS_BLOB_MAX, readLen)) {
+        secureZero(_blob, sizeof(_blob));
+        Serial.println("[RUST] peer-ratchet readback refused; saving again later");
+        return false;
+    }
+    const bool verified = readLen == len && fingerprint(_blob, readLen) == expected;
     secureZero(_blob, sizeof(_blob));
     if (!verified) {
         Serial.println("[RUST] peer-ratchet readback verification failed");
-        quarantine(PATH_PEERS, "peer-ratchet", PreparedKind::Peers);
+        if (mismatchAgain(_peerMismatch, PATH_PEERS, "peer-ratchet", PreparedKind::Peers))
+            _lastPeerSaveMs = nowMs - PEER_SAVE_INTERVAL_MS;
         return false;
     }
+    _peerMismatch = false;
     _flags &= static_cast<uint8_t>(~PEERS_DIRTY);
     return true;
 }
