@@ -474,6 +474,10 @@ fn announce_is_held_until_a_verified_destination_stamp_and_reuses_it() {
         unsafe { rs_handheld_rns_enable_stamps(ctx) },
         RsHandheldStatus::Ok
     );
+    // Link requests stay stamped: enabling leaves the default always_stamp_lrs on.
+    let enabled = unsafe { (*ctx).node.unwrap().as_ref() }.stamp_policy();
+    assert!(enabled.stamp_lrs && enabled.always_stamp_lrs);
+    assert_eq!(enabled.link_request_cost_fp(None), Some(3200));
     assert_eq!(
         unsafe { rs_handheld_rns_destination_stamp_status(ctx, 0, &mut material, &mut target) },
         RsHandheldStatus::Pending
