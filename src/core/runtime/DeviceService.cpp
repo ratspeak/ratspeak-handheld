@@ -176,6 +176,7 @@ void DeviceService::poll() {
     if (_status.state == ServiceState::Running && pollNetwork) pollNetwork();
     else if (!_maintenance.accepting() && pollSettlements) pollSettlements();
     pollSends();
+    pollHeldSettings();
     pollStorageWrites();
     pollRrcCommands();
     if (_backend.pollRadioBeforeBlockingWork()) pollSettings();
@@ -379,6 +380,17 @@ void DeviceService::refreshStatus() {
     if (fingerprint != _nodeFingerprint) { _nodeFingerprint = fingerprint; ++_status.nodeRevision; }
     if (networkStatus) networkStatus(_status);
     _mailbox.publishStatus(_status);
+}
+
+void DeviceService::pollHeldSettings() {
+    if (_heldSettings.slot == ServiceMailbox::NoSlot) return;
+    const auto slot = _heldSettings.slot;
+    if (_mailbox.cancellationRequested(slot) || _mailbox.request(slot).generation != _status.generation) {
+        _heldSettings = {}; complete(slot, Outcome::Cancelled, "Settings not saved"); return;
+    }
+    if (int32_t(millis() - _heldSettings.retryAt) < 0) return;
+    _retrySince = _heldSettings.since; _heldSettings = {};
+    execute(slot); _retrySince = 0;
 }
 
 void DeviceService::pollSends() {
@@ -647,6 +659,13 @@ void DeviceService::execute(uint8_t slot) {
     case Operation::ApplySettings: {
         if (_settingsSlot != ServiceMailbox::NoSlot || _config.settingsPending()) { complete(slot, Outcome::NotReady, "Settings recovery pending"); break; }
         if (request.revision != _status.configRevision) { complete(slot, Outcome::Stale, "Settings changed; try again"); break; }
+        // The outbox recovery scan (seconds at start-up, and after the Offline Inbox is turned on)
+        // keeps flash busy; hold the save until it can run rather than drop the choice.
+        handheld::storage::StorageLease lease;
+        if (!lease.held() && (!_retrySince || millis() - _retrySince < RecoveryWaitMs)) {
+            _heldSettings = {slot, _retrySince ? _retrySince : uint32_t(millis()) | 1, uint32_t(millis() + 250)};
+            break;
+        }
         // Decoding replaces every value; the transaction rebinds name metadata.
         UserConfig candidate;
         candidate.settings().sdStorageEnabled = _config.settings().sdStorageEnabled;

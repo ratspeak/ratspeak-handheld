@@ -109,7 +109,10 @@ private:
     };
     PendingSend _sends[ServiceMailbox::NormalSlots];
     static constexpr uint32_t RecoveryWaitMs = 30000;
-    uint32_t _retrySince = 0; // waitingSince of the held send being retried by pollSends().
+    uint32_t _retrySince = 0; // waitingSince of the held request being retried.
+    // A settings save held while the storage worker owns flash (an outbox recovery scan).
+    struct HeldSettings { uint8_t slot = ServiceMailbox::NoSlot; uint32_t since = 0, retryAt = 0; } _heldSettings;
+    void pollHeldSettings();
     storage::Ticket _storageWrites[ServiceMailbox::NormalSlots];
     uint16_t _rrcCommands = 0; // Existing mailbox slots retain their own immutable command.
     bool _outgoingPaused = false;
