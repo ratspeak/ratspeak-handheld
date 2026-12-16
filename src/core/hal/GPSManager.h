@@ -82,8 +82,6 @@ private:
     static constexpr unsigned long TIME_SYNC_INTERVAL_MS = 60000;   // Re-sync every 60s
     static constexpr unsigned long PERSIST_INTERVAL_MS = 300000;     // Persist to NVS every 5 min
     static constexpr unsigned long FIX_TIMEOUT_MS = 10000;           // Fix stale after 10s
-
-    static constexpr const char* NVS_NAMESPACE = "gps";
 };
 
 #endif // HAS_GPS

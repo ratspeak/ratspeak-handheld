@@ -8,6 +8,7 @@
 #define DEVICE_NAME              "rsCardputer"
 #define DEVICE_AP_PREFIX         "rscardputer"
 #define BOARD_CONFIRM_INPUT_NAME "enter"
+#define BOARD_BOOT_NAMESPACE     "ratcom"
 #define BOARD_DEFAULT_BRIGHTNESS 100
 #define BOARD_STAMP_RATE 146000 // Measured inbox-stamp attempts/s on the SHA engine; sets the stamp time limit
 

@@ -574,7 +574,7 @@ void setup() {
     // Boot loop detection (NVS — separate from LittleFS)
     if (flashReady) {
         Preferences prefs;
-        if (prefs.begin("ratcom", false)) {
+        if (prefs.begin(BOARD_BOOT_NAMESPACE, false)) {
             int bc = prefs.getInt("bootc", 0);
             prefs.putInt("bootc", bc + 1);
             prefs.end();
@@ -963,7 +963,7 @@ void setup() {
     // Clear boot loop counter — setup completed successfully
     {
         Preferences prefs;
-        if (prefs.begin("ratcom", false)) {
+        if (prefs.begin(BOARD_BOOT_NAMESPACE, false)) {
             prefs.putInt("bootc", 0);
             prefs.end();
         }

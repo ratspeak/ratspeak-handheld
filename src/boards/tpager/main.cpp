@@ -190,7 +190,7 @@ static void cycleWheelNavbar(int direction) {
 
 static void ensureReadableBrightnessOnce() {
     Preferences prefs;
-    if (!prefs.begin("ratpager", false)) {
+    if (!prefs.begin(BOARD_BOOT_NAMESPACE, false)) {
         Serial.println("[BRIGHTNESS] Migration prefs unavailable");
         return;
     }
@@ -670,7 +670,7 @@ void setup() {
     // Step 13: Boot loop detection (NVS)
     {
         Preferences prefs;
-        if (prefs.begin("ratpager", false)) {
+        if (prefs.begin(BOARD_BOOT_NAMESPACE, false)) {
             int bc = prefs.getInt("bootc", 0);
             prefs.putInt("bootc", bc + 1);
             prefs.end();
@@ -1242,7 +1242,7 @@ static void serviceNetworkPoll() {
         successRecorded = true;
         Preferences prefs;
         bool saved = false;
-        if (prefs.begin("ratpager", false)) {
+        if (prefs.begin(BOARD_BOOT_NAMESPACE, false)) {
             saved = prefs.putInt("bootc", 0) == sizeof(int32_t);
             prefs.end();
         }

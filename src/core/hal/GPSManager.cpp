@@ -1,6 +1,7 @@
 #include "GPSManager.h"
 #include "runtime/TaskOwner.h"
 #include "hal/ClockConfidence.h"
+#include "config/NvsNamespaces.h"
 
 #if HAS_GPS
 #include "storage/StorageLease.h"
@@ -190,9 +191,9 @@ bool GPSManager::syncSystemTime() {
 void GPSManager::restoreTimeFromNVS() {
     if (!handheld::ClockConfidence::canSeedApproximate()) return;
     Preferences prefs;
-    if (!prefs.begin(NVS_NAMESPACE, true)) return;  // read-only
+    if (!prefs.begin(handheld::nvs::GpsNamespace, true)) return;  // read-only
 
-    int64_t storedEpoch = prefs.getLong64("epoch", 0);
+    int64_t storedEpoch = prefs.getLong64(handheld::nvs::GpsKeys[handheld::nvs::GpsEpoch], 0);
     prefs.end();
 
     if (storedEpoch > 1700000000) {
@@ -226,16 +227,16 @@ void GPSManager::persistToNVS() {
     if (now < 1700000000) return;  // Don't persist if we don't have real time
 
     Preferences prefs;
-    if (!prefs.begin(NVS_NAMESPACE, false)) return;  // read-write
+    if (!prefs.begin(handheld::nvs::GpsNamespace, false)) return;  // read-write
 
-    prefs.putLong64("epoch", (int64_t)now);
+    prefs.putLong64(handheld::nvs::GpsKeys[handheld::nvs::GpsEpoch], (int64_t)now);
 
     const NMEAData& d = _parser.data();
     if (_parser.parseLocation() && d.locationValid) {
         // Store as integers (microdegrees) to avoid float NVS issues
-        prefs.putLong("lat_ud", (int32_t)(d.latitude * 1000000.0));
-        prefs.putLong("lon_ud", (int32_t)(d.longitude * 1000000.0));
-        prefs.putLong("alt_cm", (int32_t)(d.altitude * 100.0));
+        prefs.putLong(handheld::nvs::GpsKeys[handheld::nvs::GpsLatitude], (int32_t)(d.latitude * 1000000.0));
+        prefs.putLong(handheld::nvs::GpsKeys[handheld::nvs::GpsLongitude], (int32_t)(d.longitude * 1000000.0));
+        prefs.putLong(handheld::nvs::GpsKeys[handheld::nvs::GpsAltitude], (int32_t)(d.altitude * 100.0));
     }
 
     prefs.end();
