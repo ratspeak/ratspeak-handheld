@@ -9,6 +9,7 @@
 #define DEVICE_AP_PREFIX         "rspager"
 #define BOARD_CONFIRM_INPUT_NAME "encoder"
 #define BOARD_DEFAULT_BRIGHTNESS 80
+#define BOARD_STAMP_RATE 78000 // Measured inbox-stamp attempts/s on the SHA engine; sets the stamp time limit
 
 #include "config/FirmwareVersion.h"
 #define BOARD_RELEASE_REPO    "ratspeak/ratspeak-handheld"

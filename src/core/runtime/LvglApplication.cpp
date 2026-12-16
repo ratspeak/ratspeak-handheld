@@ -1,4 +1,5 @@
 #include "protocol/RustEntropy.h"
+#include "protocol/RustStampWork.h"
 #include "config/BoardConfig.h"
 #if defined(RSDECK) || defined(RSM9)
 #include "runtime/LvglApplication.h"
@@ -399,6 +400,7 @@ static void bootTraceStage(const char* label) {
 
 void handheld::lvgl_application::setup() {
     RustEntropy::seedAtBoot(); // before any ADC, Wi-Fi or Bluetooth use
+    RustStampWork::setBoardRate(BOARD_STAMP_RATE);
     deviceDiagnostics.remoteUi = &remoteUi;
     ratspeakRetainComponentId(RATSPEAK_COMPONENT_ID(BOARD_COMPONENT_ID, "standalone"));
 #ifdef PROTOCOL_PACKET_TRACE

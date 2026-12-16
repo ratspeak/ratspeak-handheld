@@ -4,6 +4,7 @@
 #define DEVICE_AP_PREFIX "m9"
 #define BOARD_CONFIRM_INPUT_NAME "OK"
 #define BOARD_DEFAULT_BRIGHTNESS 80
+#define BOARD_STAMP_RATE 101000 // Measured inbox-stamp attempts/s on the SHA engine; sets the stamp time limit
 #define BOARD_COMPONENT_ID "m9"
 #define BOARD_BOOT_NAMESPACE "m9"
 #include "config/FirmwareVersion.h"

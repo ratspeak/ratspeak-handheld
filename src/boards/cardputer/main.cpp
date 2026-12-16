@@ -1,4 +1,5 @@
 #include "protocol/RustEntropy.h"
+#include "protocol/RustStampWork.h"
 #include "runtime/FactoryResetRecovery.h"
 #include "runtime/StorageStartup.h"
 #include "runtime/DiscoveryStartup.h"
@@ -471,6 +472,7 @@ static bool enableCapLoRaRfSwitch() {
 
 void setup() {
     RustEntropy::seedAtBoot(); // before any ADC, Wi-Fi or Bluetooth use
+    RustStampWork::setBoardRate(BOARD_STAMP_RATE);
     ratspeakRetainComponentId(RATSPEAK_COMPONENT_ID("cardputer", "standalone"));
     diagnostics.boardHelp = "[SERIAL] f enable Cap LoRa RF switch";
     diagnostics.boardCommand = [](char command) {

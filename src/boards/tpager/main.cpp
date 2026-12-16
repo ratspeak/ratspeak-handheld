@@ -1,4 +1,5 @@
 #include "protocol/RustEntropy.h"
+#include "protocol/RustStampWork.h"
 #include "LvMemory.h"
 #include "runtime/FactoryResetRecovery.h"
 #include "runtime/StorageStartup.h"
@@ -406,6 +407,7 @@ void onHotkeyRssiMonitor() { serviceClient.action(handheld::Operation::Diagnosti
 
 void setup() {
     RustEntropy::seedAtBoot(); // before any ADC, Wi-Fi or Bluetooth use
+    RustStampWork::setBoardRate(BOARD_STAMP_RATE);
     ratspeakRetainComponentId(RATSPEAK_COMPONENT_ID("tpager", "standalone"));
     diagnostics.boardHelp = "[SERIAL] B battery/charger, O power-off";
     diagnostics.boardCommand = [](char command) {

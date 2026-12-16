@@ -4,6 +4,7 @@
 #include <atomic>
 #include <new>
 #include "protocol/RustEntropy.h"
+#include "protocol/StampLimit.h"
 #include "ratspeak_protocol.h"
 #include "runtime/ResourceBudget.h"
 #ifdef ARDUINO
@@ -33,9 +34,6 @@ public:
     static const char* hashName(Hash hash) { return hash == Hash::Engine ? "hw" : hash == Hash::Internal ? "iram" : "sw"; }
     static Hash defaultHash() { return hardwareSha() ? Hash::Engine : Hash::Lite; }
     static constexpr uint16_t MaxCostFp = RS_HANDHELD_STAMP_COST_MAX_FP;
-    // Bound on one message or Offline Inbox stamp: about 8 times the slowest board's mean at
-    // inbox cost 22.5 (T-Pager engine, ~76 s), so about 1 search in 2,800 reaches it.
-    static constexpr uint64_t MessageLimitMs = 600000;
     RustStampWork() = default;
     ~RustStampWork() { reset(); }
     RustStampWork(const RustStampWork&) = delete;
@@ -55,7 +53,7 @@ public:
         uint8_t seed[32]; RustEntropy::fill(seed, sizeof seed);
         const bool admitted = submit(material, 32, seed, Kind(kind), costFp, now, hash, otherCore);
         wipe(seed, sizeof seed);
-        if (admitted) _limitMs = MessageLimitMs;
+        if (admitted) _limitMs = handheld::stamps::messageLimitMs(costFp, _boardRate.load(std::memory_order_relaxed));
         return admitted;
     }
     bool startDestination(const uint8_t material[90], uint16_t costFp, uint64_t now) {
@@ -181,6 +179,9 @@ public:
     // Lowest free stack seen on a stamp worker while stepping each kind of job (bytes).
     static uint32_t stackFree(Kind kind) { return _stackFree[uint8_t(kind)].load(std::memory_order_relaxed); }
     static void setHardwareSha(bool on) { _hardwareSha.store(on, std::memory_order_relaxed); }
+    // The board's stamp rate (BOARD_STAMP_RATE), set at boot; it scales the message stamp time
+    // limit. Unset, every search gets the 30-minute cap.
+    static void setBoardRate(uint32_t rate) { _boardRate.store(rate, std::memory_order_relaxed); }
 private:
     static constexpr uint64_t StallMs = 120000;
     static void wipe(uint8_t* bytes, size_t count) {
@@ -310,6 +311,7 @@ private:
     }
 
     inline static std::atomic<bool> _hardwareSha{RATSPEAK_STAMP_HW_SHA != 0};
+    inline static std::atomic<uint32_t> _boardRate{0};
     inline static std::atomic<uint32_t> _stackFree[4]{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
 #ifdef ARDUINO
     // All protocol clients share one task and queue on core 0 (worker 0). The worker does no I/O

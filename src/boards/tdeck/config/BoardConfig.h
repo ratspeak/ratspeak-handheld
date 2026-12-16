@@ -11,6 +11,7 @@
 #define DEVICE_AP_PREFIX         "rsdeck"
 #define BOARD_CONFIRM_INPUT_NAME "trackball"
 #define BOARD_DEFAULT_BRIGHTNESS 100
+#define BOARD_STAMP_RATE 106000 // Measured inbox-stamp attempts/s on the SHA engine; sets the stamp time limit
 
 #include "config/FirmwareVersion.h"
 #define BOARD_RELEASE_REPO    "ratspeak/ratspeak-handheld"
