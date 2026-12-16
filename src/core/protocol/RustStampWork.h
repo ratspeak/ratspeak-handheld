@@ -33,7 +33,8 @@ public:
     static const char* hashName(Hash hash) { return hash == Hash::Engine ? "hw" : hash == Hash::Internal ? "iram" : "sw"; }
     static Hash defaultHash() { return hardwareSha() ? Hash::Engine : Hash::Lite; }
     static constexpr uint16_t MaxCostFp = RS_HANDHELD_STAMP_COST_MAX_FP;
-    // Provisional bound on one message or Offline Inbox stamp; board timings set it.
+    // Bound on one message or Offline Inbox stamp: about 8 times the slowest board's mean at
+    // inbox cost 22.5 (T-Pager engine, ~76 s), so about 1 search in 2,800 reaches it.
     static constexpr uint64_t MessageLimitMs = 600000;
     RustStampWork() = default;
     ~RustStampWork() { reset(); }
