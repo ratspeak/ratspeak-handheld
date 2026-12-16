@@ -1,3 +1,4 @@
+#include "protocol/RustEntropy.h"
 #include "runtime/FactoryResetRecovery.h"
 #include "runtime/StorageStartup.h"
 #include "runtime/DiscoveryStartup.h"
@@ -469,6 +470,7 @@ static bool enableCapLoRaRfSwitch() {
 // =============================================================================
 
 void setup() {
+    RustEntropy::seedAtBoot(); // before any ADC, Wi-Fi or Bluetooth use
     ratspeakRetainComponentId(RATSPEAK_COMPONENT_ID("cardputer", "standalone"));
     diagnostics.boardHelp = "[SERIAL] f enable Cap LoRa RF switch";
     diagnostics.boardCommand = [](char command) {
@@ -492,6 +494,7 @@ void setup() {
     Serial.println();
     Serial.println("=================================");
     Serial.printf("  rsCardputer Standalone v%s\n", RSCARDPUTER_VERSION_STRING);
+    Serial.printf("[ENTROPY] %s\n", RustEntropy::selfTest());
     Serial.println("  M5Stack Cardputer Adv");
     Serial.printf("  Protocol: %s\n", backend->backendName());
     Serial.println("=================================");

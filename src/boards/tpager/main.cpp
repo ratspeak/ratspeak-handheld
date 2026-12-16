@@ -1,3 +1,4 @@
+#include "protocol/RustEntropy.h"
 #include "LvMemory.h"
 #include "runtime/FactoryResetRecovery.h"
 #include "runtime/StorageStartup.h"
@@ -404,6 +405,7 @@ void onHotkeyRssiMonitor() { serviceClient.action(handheld::Operation::Diagnosti
 // =============================================================================
 
 void setup() {
+    RustEntropy::seedAtBoot(); // before any ADC, Wi-Fi or Bluetooth use
     ratspeakRetainComponentId(RATSPEAK_COMPONENT_ID("tpager", "standalone"));
     diagnostics.boardHelp = "[SERIAL] B battery/charger, O power-off";
     diagnostics.boardCommand = [](char command) {
@@ -445,6 +447,7 @@ void setup() {
     Serial.println();
     Serial.println("=================================");
     Serial.printf("  rsPager v%s\n", RATPAGER_VERSION_STRING);
+    Serial.printf("[ENTROPY] %s\n", RustEntropy::selfTest());
     Serial.println("  LilyGo T-Pager");
     Serial.printf("  Protocol: %s\n", backend->backendName());
     Serial.println("=================================");
