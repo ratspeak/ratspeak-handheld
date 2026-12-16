@@ -452,7 +452,8 @@ void handheld::lvgl_application::setup() {
     Serial.println();
     Serial.println("=================================");
     Serial.printf("  %s v%s\n", DEVICE_NAME, RSDECK_VERSION_STRING);
-    Serial.printf("[ENTROPY] %s\n", RustEntropy::selfTest());
+    deviceDiagnostics.entropy = RustEntropy::selfTest();
+    Serial.printf("[ENTROPY] %s\n", deviceDiagnostics.entropy);
 #ifdef BOARD_BETA_LABEL
     Serial.println("  " BOARD_BETA_LABEL);
 #endif

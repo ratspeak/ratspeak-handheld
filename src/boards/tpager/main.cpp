@@ -449,7 +449,8 @@ void setup() {
     Serial.println();
     Serial.println("=================================");
     Serial.printf("  rsPager v%s\n", RATPAGER_VERSION_STRING);
-    Serial.printf("[ENTROPY] %s\n", RustEntropy::selfTest());
+    diagnostics.entropy = RustEntropy::selfTest();
+    Serial.printf("[ENTROPY] %s\n", diagnostics.entropy);
     Serial.println("  LilyGo T-Pager");
     Serial.printf("  Protocol: %s\n", backend->backendName());
     Serial.println("=================================");

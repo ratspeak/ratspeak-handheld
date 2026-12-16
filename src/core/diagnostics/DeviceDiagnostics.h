@@ -21,6 +21,7 @@ public:
     void (*extraDump)() = nullptr;
     bool (*boardCommand)(char) = nullptr;
     const char* boardHelp = nullptr;
+    const char* entropy = nullptr; // The boot entropy self-test result: seed source, never bytes.
     diagnostics::RemoteUiBridge* remoteUi = nullptr;
 #ifdef PROTOCOL_PACKET_TRACE
     void (*traceWifi)(const char*, const char*) = nullptr;

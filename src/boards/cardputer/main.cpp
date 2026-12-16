@@ -496,7 +496,8 @@ void setup() {
     Serial.println();
     Serial.println("=================================");
     Serial.printf("  rsCardputer Standalone v%s\n", RSCARDPUTER_VERSION_STRING);
-    Serial.printf("[ENTROPY] %s\n", RustEntropy::selfTest());
+    diagnostics.entropy = RustEntropy::selfTest();
+    Serial.printf("[ENTROPY] %s\n", diagnostics.entropy);
     Serial.println("  M5Stack Cardputer Adv");
     Serial.printf("  Protocol: %s\n", backend->backendName());
     Serial.println("=================================");

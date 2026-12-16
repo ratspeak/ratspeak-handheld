@@ -21,6 +21,7 @@ void DeviceDiagnostics::printDiagnostics() {
     Serial.printf("Device: %s\n", boardName);
     Serial.printf("Protocol: %s\n", backend->backendName());
     Serial.printf("Identity: %s\n", backend->identityHash().c_str());
+    if (entropy) Serial.printf("[ENTROPY] %s\n", entropy);
     Serial.printf("Transport: %s\n", backend->isTransportActive() ? "ACTIVE" : "OFFLINE");
     Serial.printf("Paths: %d  Links: %d\n", (int)backend->pathCount(), (int)backend->linkCount());
     Serial.printf("Delivery: %s  Resources: %u\n", backend->deliveryBackendDetail(),
