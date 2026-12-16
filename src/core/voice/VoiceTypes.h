@@ -46,6 +46,7 @@ struct Encoded {
 struct AudioStatus {
     uint32_t generation = 0, dropped = 0, peak = 0, stackFree = 0, encodeUs = 0, decodeUs = 0;
     uint32_t frames = 0; // Memo native frames encoded/played; never wall-clock guesses.
+    uint32_t lateDecodes = 0, decodeLagUs = 0; // Memo playback: decodes over 40 ms; most audio owed.
     Code error = Code::Ok;
     bool ready = false, receiving = false, capturing = false, finished = false;
 };

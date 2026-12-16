@@ -364,22 +364,25 @@ void VoiceWorker::runMemo(Impl& i) {
         }
         return true;
     };
-    unsigned lateDecodes=0;
+    uint32_t lagUs=0;
     auto timing=[&](int64_t before,bool encoding) {
         const uint32_t elapsed=uint32_t(esp_timer_get_time()-before);
-        portENTER_CRITICAL(&i.mux);
-        auto& maximum=encoding?i.status.encodeUs:i.status.decodeUs;
-        if(elapsed>maximum) maximum=elapsed;
-        portEXIT_CRITICAL(&i.mux);
         // Capture owns 80 ms of bounded buffering. A scheduling/flash stall
         // longer than one 40 ms frame is not proof of missing samples; actual
         // RX exhaustion/overflow is checked by the adapter on the next read.
-        // Playback has 40 ms queued in DMA: one late decode (a flash read of the
-        // clip on the other core) is absorbed; a decoder that keeps missing the
-        // frame period is not. Live-call policy is separate.
-        if(encoding) return elapsed<=80000u;
-        lateDecodes=elapsed>40000u?lateDecodes+1:0;
-        return elapsed<=80000u && lateDecodes<3;
+        // Playback is judged by the audio it owes, not by single decodes: each
+        // frame adds 40 ms of output and costs its decode; the deficit is heard
+        // only once it outgrows the 40 ms queued in DMA. Live-call policy is separate.
+        if(!encoding) lagUs=elapsed>40000u?lagUs+(elapsed-40000u):lagUs>40000u-elapsed?lagUs-(40000u-elapsed):0;
+        portENTER_CRITICAL(&i.mux);
+        auto& maximum=encoding?i.status.encodeUs:i.status.decodeUs;
+        if(elapsed>maximum) maximum=elapsed;
+        if(!encoding) {
+            if(elapsed>40000u) ++i.status.lateDecodes;
+            if(lagUs>i.status.decodeLagUs) i.status.decodeLagUs=lagUs;
+        }
+        portEXIT_CRITICAL(&i.mux);
+        return encoding?elapsed<=80000u:lagUs<=40000u;
     };
     auto frames=[&] {
         const size_t completed=record?total:std::min(total,size_t(i.resumeFrame)+i.device.playedSamples()/320);

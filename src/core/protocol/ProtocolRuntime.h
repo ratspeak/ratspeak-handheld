@@ -262,6 +262,9 @@ private:
     handheld::rrc::RuntimeEngine _rrc;
     RustVoiceEngine _voice;
     handheld::voice::VoiceWorker _voiceAudio;
+    struct PlaybackTiming { uint32_t frames = 0, decodeMaxUs = 0, late = 0, lagMaxUs = 0; bool active = false; };
+    PlaybackTiming _playback;
+    void logPlayback();
     handheld::memo::Controller _memos;
     uint8_t _voiceHash[16]{};
     uint64_t _nextVoiceAnnounce=0;

@@ -440,6 +440,7 @@ void ProtocolRuntime::loop() {
         _rrc.loop();
         _voice.loop(handheld::voice::VoiceWorker::stopEpoch());
         _memos.poll(_clock.nowMs());
+        logPlayback();
         _resources.loop();
     }
     // TX is asynchronous. Do not hold the owner in flash while the modem
@@ -792,6 +793,21 @@ void ProtocolRuntime::persistDestinationStamps(uint64_t now) {
         if (_stampFlash->writeAtomic(path, _stampBytes[endpoint], sizeof _stampBytes[endpoint]))
             _stampDirty &= ~bit;
     }
+}
+
+// One line per voice playback: how close decoding came to the frame period on this board.
+void ProtocolRuntime::logPlayback() {
+    const auto& memo = _memos.status();
+    if (memo.phase == handheld::memo::Phase::Playing) {
+        const auto audio = _voiceAudio.status();
+        if (audio.generation) _playback = {audio.frames, audio.decodeUs, audio.lateDecodes, audio.decodeLagUs, true};
+        return;
+    }
+    if (!_playback.active) return;
+    Serial.printf("[MEMO] playback end frames=%lu/%u decode_max_us=%lu late=%lu lag_max_us=%lu reason=%u\n",
+                  (unsigned long)_playback.frames, unsigned(memo.length / 4), (unsigned long)_playback.decodeMaxUs,
+                  (unsigned long)_playback.late, (unsigned long)_playback.lagMaxUs, unsigned(memo.reason));
+    _playback = {};
 }
 
 ProtocolRuntime::AnnounceResult ProtocolRuntime::buildAnnouncePacket(
