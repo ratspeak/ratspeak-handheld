@@ -100,7 +100,9 @@ pub struct LinkKeySearch {
     stride: [u8; 32],
     point: Option<EdwardsPoint>,
     step: EdwardsPoint,
-    points: [EdwardsPoint; LINK_BATCH],
+    // Heap, not inline: a batch of points is 2.5 KB, and the search is built and stepped on the
+    // firmware's 8 KB stamp-worker stack.
+    points: Box<[EdwardsPoint]>,
     target: StampTarget,
     cost_fp: u16,
     attempts: u64,
@@ -114,12 +116,16 @@ impl Drop for LinkKeySearch {
         self.stride.zeroize();
         self.step.zeroize();
         self.point.zeroize();
-        self.points.zeroize();
+        self.points.iter_mut().for_each(Zeroize::zeroize);
         if let Some((key, _)) = &mut self.found {
             key.zeroize();
         }
     }
 }
+
+// The firmware builds and steps these on its 8 KB stamp-worker stack: keep them small.
+const _: () = assert!(core::mem::size_of::<LinkKeySearch>() <= 1024);
+const _: () = assert!(core::mem::size_of::<RsHandheldNetworkStamp>() <= 512);
 
 /// Candidates sharing one inversion (`RS_HANDHELD_LINK_BATCH`); firmware steps whole batches.
 pub const LINK_BATCH: usize = 16;
@@ -164,7 +170,7 @@ impl LinkKeySearch {
             stride: [0; 32],
             point: None,
             step: EdwardsPoint::default(),
-            points: [EdwardsPoint::default(); LINK_BATCH],
+            points: alloc::vec![EdwardsPoint::default(); LINK_BATCH].into_boxed_slice(),
             target: target_from_fp(cost_fp).ok()?,
             cost_fp,
             attempts: 0,

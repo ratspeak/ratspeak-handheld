@@ -413,13 +413,13 @@ void DeviceDiagnostics::handleSerialLineCommand(const char* line) {
         }
         case 'G': {
             // Board stamp timing (images built with RATSPEAK_STAMP_BENCH): `G[rounds] [variants]`,
-            // variants from "sihdkl" (StampBench.h), all by default.
+            // variants from "sihdkle" (StampBench.h), all by default.
             const char* p = line + 1;
             int32_t rounds = 0;
             while (*p >= '0' && *p <= '9' && rounds <= 20) rounds = rounds * 10 + (*p++ - '0');
             if (p == line + 1) rounds = 1;
             while (*p == ' ') ++p;
-            if (rounds < 1 || rounds > 20 || strspn(p, "sihdkl") != strlen(p) ||
+            if (rounds < 1 || rounds > 20 || strspn(p, "sihdkle") != strlen(p) ||
                 !backend->startStampBench(uint8_t(rounds), p))
                 Serial.println("[STAMP-BENCH] {\"error\":\"unavailable\"}");
             break;

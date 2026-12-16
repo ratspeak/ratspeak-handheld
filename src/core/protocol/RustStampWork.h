@@ -147,6 +147,13 @@ public:
                       (unsigned long)(attempts * 1000 / ms), (unsigned long)_maxSliceUs, hashName(_hash));
     }
     static bool hardwareSha() { return _hardwareSha.load(std::memory_order_relaxed); }
+#ifdef ARDUINO
+    // Engine timing without the search: CPU cycles per 64-byte-message hash as the search does
+    // it, and per bare block (fill, start, wait). The caller must not hold the engine.
+    static void engineCycles(uint32_t count, uint32_t& perHash, uint32_t& perBlock);
+#endif
+    // Lowest free stack seen on a stamp worker while stepping each kind of job (bytes).
+    static uint32_t stackFree(Kind kind) { return _stackFree[uint8_t(kind)].load(std::memory_order_relaxed); }
     static void setHardwareSha(bool on) { _hardwareSha.store(on, std::memory_order_relaxed); }
 private:
     static constexpr uint64_t StallMs = 120000;
@@ -281,6 +288,7 @@ private:
     }
 
     inline static std::atomic<bool> _hardwareSha{RATSPEAK_STAMP_HW_SHA != 0};
+    inline static std::atomic<uint32_t> _stackFree[4]{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
 #ifdef ARDUINO
     // All protocol clients share one task and queue on core 0 (worker 0). The worker does no I/O
     // other than entropy and yields to the radio/service and idle tasks after every slice.
@@ -346,7 +354,12 @@ private:
                     job->slices.fetch_add(1, std::memory_order_relaxed); // waiting, not stalled
                     continue;
                 }
-                if (job->step()) {
+                const auto kind = uint8_t(job->kind);
+                const bool done = job->step();
+                const uint32_t free = uxTaskGetStackHighWaterMark(nullptr);
+                if (free < _stackFree[kind].load(std::memory_order_relaxed))
+                    _stackFree[kind].store(free, std::memory_order_relaxed);
+                if (done) {
                     slot.store(nullptr, std::memory_order_release);
                     job->release();
                 }

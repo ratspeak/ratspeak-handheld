@@ -13,11 +13,13 @@
 //      first hit wins
 //   k  Link-request key at 12.5, stepped keys hashed on the engine
 //   l  the same hashed with the Lite crates' software SHA-256
+//   e  SHA engine cycles alone: per 64-byte-message hash as the search does it, and per bare
+//      block, without the search around it (runs inline for about a second)
 class StampBench {
 public:
     static constexpr uint16_t InboxCostFp = 5760, LinkCostFp = 3200;
-    static constexpr const char* AllVariants = "sihdkl";
-    // `variants` is a subset of "sihdkl" in any order; empty selects all.
+    static constexpr const char* AllVariants = "sihdkle";
+    // `variants` is a subset of "sihdkle" in any order; empty selects all.
     bool start(uint8_t rounds, const char* variants, uint64_t now) {
         if (busy() || !rounds) return false;
         _count = 0;
@@ -27,7 +29,8 @@ public:
         _rounds = rounds; _round = 0; _index = 0;
         Serial.printf("[STAMP-BENCH] {\"start\":true,\"rounds\":%u,\"variants\":\"%.*s\"}\n", unsigned(rounds),
                       int(_count), _order);
-        return next(now);
+        next(now);
+        return true;
     }
     bool busy() const { return _active; }
     void poll(uint64_t now) {
@@ -47,26 +50,45 @@ public:
         const uint16_t cost = link ? LinkCostFp : InboxCostFp;
         Serial.printf("[STAMP-BENCH] {\"round\":%u,\"variant\":\"%c\",\"kind\":\"%s\",\"cost\":%u.%02u,\"sha\":\"%s\","
                       "\"result\":\"%s\",\"attempts\":%llu,\"attempts_core1\":%lu,\"elapsed_ms\":%llu,\"rate\":%llu,"
-                      "\"slice_us\":%lu}\n",
+                      "\"slice_us\":%lu,\"stack_free\":%lu}\n",
                       unsigned(_round + 1), variant(), link ? "link" : "inbox", unsigned(cost / 256),
                       unsigned((cost % 256) * 100 / 256),
                       dual ? "hw+iram" : RustStampWork::hashName(_work.usedHash()), done ? "complete" : "failed",
                       (unsigned long long)attempts, (unsigned long)otherAttempts, (unsigned long long)elapsed,
-                      (unsigned long long)(attempts * 1000 / elapsed), (unsigned long)_work.maxSliceUs());
+                      (unsigned long long)(attempts * 1000 / elapsed), (unsigned long)_work.maxSliceUs(),
+                      (unsigned long)RustStampWork::stackFree(link ? RustStampWork::Kind::Link : RustStampWork::Kind::Propagation));
         _work.reset(); _other.reset();
+        if (advance()) next(now);
+    }
+private:
+    char variant() const { return _order[_index]; }
+    bool advance() {
         if (++_index == _count) {
             _index = 0;
             if (++_round >= _rounds) {
                 _active = false;
-                Serial.println("[STAMP-BENCH] {\"done\":true}");
-                return;
+                Serial.printf("[STAMP-BENCH] {\"done\":true,\"stack_free\":{\"message\":%lu,\"destination\":%lu,\"link\":%lu},"
+                              "\"stack\":%u}\n",
+                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Propagation),
+                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Destination),
+                              (unsigned long)RustStampWork::stackFree(RustStampWork::Kind::Link),
+                              unsigned(handheld::ResourceBudget::StampWorkerStack));
+                return false;
             }
         }
-        next(now);
+        return true;
     }
-private:
-    char variant() const { return _order[_index]; }
     bool next(uint64_t now) {
+        while (variant() == 'e') {
+            uint32_t hash = 0, block = 0;
+            RustStampWork::engineCycles(20000, hash, block);
+            const uint32_t mhz = getCpuFrequencyMhz();
+            Serial.printf("[STAMP-BENCH] {\"round\":%u,\"variant\":\"e\",\"cpu_mhz\":%lu,\"hash_cycles\":%lu,"
+                          "\"block_cycles\":%lu,\"engine_hash_per_s\":%lu}\n",
+                          unsigned(_round + 1), (unsigned long)mhz, (unsigned long)hash, (unsigned long)block,
+                          (unsigned long)(hash ? uint64_t(mhz) * 1000000 / hash : 0));
+            if (!advance()) return false;
+        }
         uint8_t material[32], seed[32];
         RustEntropy::fill(material, sizeof material);
         bool started = false;
@@ -94,7 +116,7 @@ private:
     }
     RustStampWork _work, _other;
     uint64_t _startedMs = 0;
-    char _order[6] = {};
+    char _order[7] = {};
     uint8_t _count = 0, _index = 0, _round = 0, _rounds = 0;
     bool _active = false;
 };

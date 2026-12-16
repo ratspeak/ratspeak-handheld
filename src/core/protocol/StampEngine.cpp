@@ -1,7 +1,9 @@
 #include "protocol/RustStampWork.h"
 #ifdef ARDUINO
 #include <esp_attr.h>
+#include <esp_cpu.h>
 #include <hal/sha_ll.h>
+#include <sha/sha_dma.h>
 #else
 #define IRAM_ATTR
 #define DRAM_ATTR
@@ -133,5 +135,18 @@ IRAM_ATTR void RustStampWork::engineHash(const uint8_t* data, size_t length, uin
     alignas(4) uint32_t state[8];
     for (int i = 0; i < 8; ++i) state[i] = REG_READ(SHA_H_BASE + 4 * i);
     memcpy(digest, state, sizeof state);
+}
+
+IRAM_ATTR void RustStampWork::engineCycles(uint32_t count, uint32_t& perHash, uint32_t& perBlock) {
+    alignas(4) uint8_t block[64] = {1};
+    uint8_t digest[32];
+    esp_sha_acquire_hardware();
+    uint32_t start = esp_cpu_get_ccount();
+    for (uint32_t i = 0; i < count; ++i) { block[63] = uint8_t(i); engineHash(block, 64, digest); }
+    perHash = (esp_cpu_get_ccount() - start) / count;
+    start = esp_cpu_get_ccount();
+    for (uint32_t i = 0; i < count; ++i) { engineBlock(block, true); while (sha_ll_busy()) {} }
+    perBlock = (esp_cpu_get_ccount() - start) / count;
+    esp_sha_release_hardware();
 }
 #endif
