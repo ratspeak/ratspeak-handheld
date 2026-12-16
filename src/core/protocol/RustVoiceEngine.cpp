@@ -71,6 +71,7 @@ Code RustVoiceEngine::command(const Command& c,uint32_t cancellationEpoch) {
         _status.capabilities=capabilities;_status.volume=volume;
         std::memcpy(_status.peer,c.peer,16);_view=0;_born=now();_lastRequest=0;_sequence=0;
         _status.phase=Phase::Finding;_status.reason=Code::Ok;_routeFailure=Code::Timeout;
+        _keyPending=false;_keySince=0;_keyMs=0;
         if(!_d.keys || !_d.keys->recall(c.peer,_publicKey) ||
             rs_handheld_voice_destination(_publicKey,_destination)!=RS_HANDHELD_OK) {terminate(Code::IdentityUnknown);return Code::IdentityUnknown;}
         findRoute();return Code::Ok;
@@ -88,8 +89,13 @@ Code RustVoiceEngine::command(const Command& c,uint32_t cancellationEpoch) {
     return Code::Invalid;
 }
 void RustVoiceEngine::findRoute() {
-    if(_status.phase!=Phase::Finding || !_d.ctx) return;
-    if(now()-_born>=30000) {terminate(_routeFailure);return;}
+    if((_status.phase!=Phase::Finding && !_keyPending) || !_d.ctx) return;
+    // Making the Link-request key has its own limit (RustLinkManager); it does not use up the
+    // 30 s allowed for finding a route.
+    const bool stamping=_d.links && _d.links->voiceStamping(_destination);
+    if(stamping && !_keySince) _keySince=now();
+    if(!stamping && _keySince) {_keyMs+=now()-_keySince;_keySince=0;}
+    if(!stamping && now()-_born-_keyMs>=30000) {terminate(_routeFailure);return;}
     rs_handheld_route_t route{};
     uint8_t rejected=UINT8_MAX;
     if(rs_handheld_rns_route(_d.ctx,_destination,now(),&route)==RS_HANDHELD_OK && route.kind==RS_HANDHELD_ROUTE_DIRECT) {
@@ -98,8 +104,13 @@ void RustVoiceEngine::findRoute() {
         else if(!allowedProfiles(route.interface_id,route.hops)) _routeFailure=route.interface_id==0?Code::RfUnsupported:Code::RouteLost;
         else {
             _d.links->openVoice(_destination,_publicKey,route,_link);
-            // A stamped Link request has no slot until its stamp is found; keep finding.
-            if(!_link.valid()) {if(!_d.links->voiceStamping(_destination)) terminate(Code::Busy);return;}
+            // A stamped Link request has no slot until its key is made: the call shows as calling.
+            if(!_link.valid()) {
+                if(!_d.links->voiceStamping(_destination)) {terminate(Code::Busy);return;}
+                _keyPending=true;_status.phase=Phase::Calling;
+                return;
+            }
+            _keyPending=false;
             if(!initialise(false,route.interface_id,route.hops)) {terminate(Code::AudioUnavailable);return;}
             return;
         }
@@ -149,6 +160,8 @@ void RustVoiceEngine::apply(uint32_t operation,uint32_t argument,uint32_t extra)
 void RustVoiceEngine::terminate(Code reason) {
     if(_closing) return;
     _closing=true;
+    if(_keyPending && _d.links) _d.links->cancelVoiceStamp();
+    _keyPending=false;
     _status.reason=reason;
     if(_d.audio) {_d.audio->capture(false);_d.audio->flush();_d.audio->stop();}
     if(_d.links) _d.links->cancelVoiceMedia(_link);
@@ -184,7 +197,7 @@ void RustVoiceEngine::publish() {
     else _status.phase=_status.incoming?Phase::Connecting:Phase::Calling;
 }
 void RustVoiceEngine::loop(uint32_t cancellationEpoch) {
-    if(_status.phase==Phase::Finding) findRoute();
+    if(_status.phase==Phase::Finding || (_keyPending && !_closing)) findRoute();
     if(_sessionLive && !_closing && !profileFits(_status.profile,_status.iface,_hops))
         terminate(!_d.pump->interfaceOnline(_status.iface)?Code::RouteLost:_status.iface==0?Code::RfUnsupported:Code::SlowRoute);
     if(_sessionLive && !_closing) {
@@ -270,7 +283,9 @@ void RustVoiceEngine::onVoicePacket(RustLinkManager::Handle h,const uint8_t* byt
         _lastInbound=now();
     }
 }
-void RustVoiceEngine::onVoiceSetupFailed() {if(_status.phase==Phase::Finding && !_link.valid()) terminate(Code::RouteLost);}
+void RustVoiceEngine::onVoiceSetupFailed() {
+    if((_status.phase==Phase::Finding || _keyPending) && !_link.valid()) {_keyPending=false;terminate(Code::RouteLost);}
+}
 void RustVoiceEngine::onVoiceClosed(RustLinkManager::Handle h) {if(same(h)) {_link={};terminate(Code::RouteLost);}}
 void RustVoiceEngine::onVoiceTransmit(RustLinkManager::Handle h,uint32_t token,bool started) {
     if(!same(h)) return;

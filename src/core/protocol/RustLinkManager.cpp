@@ -146,6 +146,8 @@ void RustLinkManager::setupFailed(Owner owner, const uint8_t dest[16], const rs_
     else if (_voiceSink) _voiceSink->onVoiceSetupFailed();
 }
 
+void RustLinkManager::cancelVoiceStamp() { _linkStamps[uint8_t(Owner::Voice)].reset(); }
+
 bool RustLinkManager::voiceStamping(const uint8_t dest[16]) const {
     const auto& stamp = _linkStamps[uint8_t(Owner::Voice)];
     return stamp.cost && !memcmp(stamp.destination, dest, 16);

@@ -83,6 +83,7 @@ public:
     bool openVoice(const uint8_t dest[16], const uint8_t pubkey[64], const rs_handheld_route_t&, Handle&);
     // A call's Link request is still being stamped; no Link slot exists yet.
     bool voiceStamping(const uint8_t dest[16]) const;
+    void cancelVoiceStamp();
     bool voiceActive(Handle) const;
     bool voiceIdentified(Handle) const;
     bool identifyVoice(Handle, uint64_t bornMs, uint32_t waitMs);

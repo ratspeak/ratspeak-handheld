@@ -62,4 +62,6 @@ private:
     uint8_t _signalCount=0,_hops=0,_mediaFailures=0;
     bool _sessionLive=false,_audioWanted=false,_identify=false,_closing=false,_accepting=true,_configured=false;
     uint64_t _born=0,_lastRequest=0,_controlBorn=0,_closeAt=0,_talkBorn=0,_lastInbound=0;
+    uint64_t _keySince=0,_keyMs=0; // time spent making the Link-request key
+    bool _keyPending=false;
 };
