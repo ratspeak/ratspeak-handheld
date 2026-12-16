@@ -86,15 +86,18 @@ enum NetworkSearch {
     Link(Box<LinkKeySearch>),
 }
 
-/// Link-request key search over successive keys `k, k + 8, k + 16, …` from a random clamped
-/// `k`: each candidate's point is the previous one plus `8·B`, and a batch shares one field
-/// inversion on the way to Montgomery `u`, instead of a basepoint multiplication per key.
-/// Keys stay clamped, so X25519 uses them as they are; a found key is re-derived and its stamp
-/// re-checked with the Lite validator. Only the chosen key is ever disclosed (as its public key).
+/// Link-request key search over `k, k + s, k + 2s, …` from a random clamped `k` with a secret
+/// stride `s = 8·r`, `r` uniform in `[1, 2^128)`: each candidate's point is the previous one plus
+/// `s·B`, and a batch shares one field inversion on the way to Montgomery `u`, instead of a
+/// basepoint multiplication per key. The stride is secret so that an observer of the published
+/// key cannot walk to its neighbours and see where the search started. Keys stay clamped, so
+/// X25519 uses them as they are; the first hit ends the search (one key per walk), and the key is
+/// re-derived and its stamp re-checked with the Lite validator.
 pub struct LinkKeySearch {
     material: [u8; DESTINATION_LENGTH + 32],
     prefix: Sha256,
     next: [u8; 32],
+    stride: [u8; 32],
     point: Option<EdwardsPoint>,
     step: EdwardsPoint,
     points: [EdwardsPoint; LINK_BATCH],
@@ -108,6 +111,10 @@ pub struct LinkKeySearch {
 impl Drop for LinkKeySearch {
     fn drop(&mut self) {
         self.next.zeroize();
+        self.stride.zeroize();
+        self.step.zeroize();
+        self.point.zeroize();
+        self.points.zeroize();
         if let Some((key, _)) = &mut self.found {
             key.zeroize();
         }
@@ -117,16 +124,28 @@ impl Drop for LinkKeySearch {
 /// Candidates sharing one inversion (`RS_HANDHELD_LINK_BATCH`); firmware steps whole batches.
 pub const LINK_BATCH: usize = 16;
 
-/// `key + 8 * count` when it stays a clamped X25519 scalar (bit 254 set, bit 255 clear).
-fn advance_clamped(key: &[u8; 32], count: usize) -> Option<[u8; 32]> {
+/// `key + count·stride` when it stays a clamped X25519 scalar (bit 254 set, bit 255 clear;
+/// the stride is a multiple of 8, so the low bits stay clear).
+fn advance_clamped(key: &[u8; 32], stride: &[u8; 32], count: usize) -> Option<[u8; 32]> {
     let mut out = *key;
-    let mut carry = 8u32 * count as u32;
-    for byte in out.iter_mut() {
-        let sum = u32::from(*byte) + (carry & 0xff);
-        *byte = sum as u8;
-        carry = (carry >> 8) + (sum >> 8);
+    for _ in 0..count {
+        let mut carry = 0u16;
+        for (byte, add) in out.iter_mut().zip(stride) {
+            let sum = u16::from(*byte) + u16::from(*add) + carry;
+            *byte = sum as u8;
+            carry = sum >> 8;
+        }
+        if carry != 0 {
+            out.zeroize();
+            return None;
+        }
     }
-    (carry == 0 && out[31] & 0xc0 == 0x40).then_some(out)
+    if out[31] & 0xc0 == 0x40 {
+        Some(out)
+    } else {
+        out.zeroize();
+        None
+    }
 }
 
 impl LinkKeySearch {
@@ -142,8 +161,9 @@ impl LinkKeySearch {
             prefix: workblock_prefix(&material),
             material,
             next: [0; 32],
+            stride: [0; 32],
             point: None,
-            step: EdwardsPoint::mul_base(&Scalar::from(8u8)),
+            step: EdwardsPoint::default(),
             points: [EdwardsPoint::default(); LINK_BATCH],
             target: target_from_fp(cost_fp).ok()?,
             cost_fp,
@@ -153,7 +173,27 @@ impl LinkKeySearch {
         })
     }
 
+    /// A fresh random start and a fresh secret stride.
     fn reseed(&mut self, fill: &mut dyn FnMut(&mut [u8; 32])) {
+        let mut random = [0u8; 32];
+        loop {
+            fill(&mut random);
+            if random[..16].iter().any(|byte| *byte != 0) {
+                break;
+            }
+        }
+        // s = 8·r for the 128-bit r in the first half.
+        self.stride = [0; 32];
+        let mut carry = 0u8;
+        for (out, byte) in self.stride.iter_mut().zip(&random[..16]) {
+            *out = (*byte << 3) | carry;
+            carry = *byte >> 5;
+        }
+        self.stride[16] = carry;
+        random.zeroize();
+        let mut stride = Scalar::from_bytes_mod_order(self.stride);
+        self.step = EdwardsPoint::mul_base(&stride);
+        stride.zeroize();
         fill(&mut self.next);
         self.next[0] &= 248;
         self.next[31] = (self.next[31] & 127) | 64;
@@ -164,7 +204,7 @@ impl LinkKeySearch {
         let mut left = budget as usize;
         while left > 0 && self.found.is_none() {
             let count = left.min(LINK_BATCH);
-            let after = advance_clamped(&self.next, count);
+            let after = advance_clamped(&self.next, &self.stride, count);
             let (Some(first), Some(after)) = (self.point, after) else {
                 self.reseed(fill);
                 continue;
@@ -188,7 +228,7 @@ impl LinkKeySearch {
                 };
                 self.attempts += 1;
                 if self.target.accepts(&hash) {
-                    let mut key = advance_clamped(&self.next, i)?;
+                    let mut key = advance_clamped(&self.next, &self.stride, i)?;
                     let derived =
                         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(key));
                     if derived.as_bytes() != public
@@ -810,10 +850,32 @@ mod tests {
     fn clamped_key_steps_stop_before_leaving_the_clamped_range() {
         let mut key = [0u8; 32];
         key[31] = 0x40;
-        assert_eq!(advance_clamped(&key, 1).unwrap()[0], 8);
+        let mut stride = [0u8; 32];
+        stride[0] = 8;
+        stride[16] = 1;
+        let next = advance_clamped(&key, &stride, 3).unwrap();
+        assert_eq!((next[0], next[16], next[31]), (24, 3, 0x40));
         let mut top = [0xffu8; 32];
         top[0] = 0xf8;
         top[31] = 0x7f;
-        assert!(advance_clamped(&top, 1).is_none());
+        assert!(advance_clamped(&top, &stride, 1).is_none());
+    }
+
+    #[test]
+    fn each_search_draws_its_own_secret_stride() {
+        let mut material = [0u8; 90];
+        material[..16].copy_from_slice(&[0x77; 16]);
+        let strides: Vec<[u8; 32]> = (0..2)
+            .map(|n| {
+                let mut search = LinkKeySearch::new(&[0x77; 16], &[n; 32], 25600, None).unwrap();
+                let mut fill = |out: &mut [u8; 32]| unsafe { counter_fill(out.as_mut_ptr(), 32) };
+                search.step(16, &mut fill).unwrap();
+                let stride = search.stride;
+                assert_eq!(stride[0] & 7, 0);
+                assert!(stride[17..].iter().all(|byte| *byte == 0));
+                stride
+            })
+            .collect();
+        assert_ne!(strides[0], strides[1]);
     }
 }

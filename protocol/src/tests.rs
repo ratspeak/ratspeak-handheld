@@ -4981,3 +4981,50 @@ fn inbound_link_requests_need_the_delivery_stamp_and_none_on_voice() {
     assert_eq!(check(&delivery, &low), RsHandheldStatus::Ok);
     unsafe { rs_handheld_rns_shutdown(ctx) };
 }
+
+#[test]
+fn stamped_telephone_announce_builds_once_its_stamp_is_held() {
+    use rns_lite_core::stamps::{NetworkStampSearch, Progress};
+
+    let ctx = loaded_ctx();
+    let _node = open_transport_into(ctx, 0);
+    let node = unsafe { (*ctx).node.as_mut().unwrap().as_mut() };
+    let mut policy = rns_lite_core::stamps::StampPolicy::DEFAULT;
+    policy.destination_value_fp = 8 * 256;
+    policy.destination_cost_fp = 8 * 256;
+    node.set_stamp_policy(policy);
+    assert_eq!(
+        unsafe { rs_handheld_voice_enable(ctx, 1) },
+        RsHandheldStatus::Ok
+    );
+    let (mut raw, mut length) = ([0u8; 200], 0usize);
+    let announce = |raw: &mut [u8; 200], length: &mut usize| unsafe {
+        rs_handheld_voice_announce(
+            ctx,
+            &[1; 5],
+            1_800_000_000,
+            0,
+            raw.as_mut_ptr(),
+            raw.len(),
+            length,
+        )
+    };
+    assert_eq!(announce(&mut raw, &mut length), RsHandheldStatus::Pending);
+    let (mut material, mut target) = ([0u8; 90], 0u16);
+    unsafe { rs_handheld_rns_destination_stamp_status(ctx, 1, &mut material, &mut target) };
+    let mut search = NetworkStampSearch::new(&material, target, 1 << 20).unwrap();
+    let mut nonce = 0u32;
+    let Progress::Complete { stamp, .. } = search.step(1 << 20, |candidate| {
+        candidate[..4].copy_from_slice(&nonce.to_le_bytes());
+        nonce += 1;
+    }) else {
+        panic!("fixture must produce a stamp")
+    };
+    assert_eq!(
+        unsafe { rs_handheld_rns_install_destination_stamp(ctx, 1, &stamp) },
+        RsHandheldStatus::Ok
+    );
+    assert_eq!(announce(&mut raw, &mut length), RsHandheldStatus::Ok);
+    assert!(length > 148 + 19);
+    unsafe { rs_handheld_rns_shutdown(ctx) };
+}

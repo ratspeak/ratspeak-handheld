@@ -83,7 +83,8 @@ pub unsafe extern "C" fn rs_handheld_voice_announce(
             return RsHandheldStatus::ErrNotReady;
         }
         let random = compose_random_hash(unsafe { &*seed }, order);
-        let mut payload = [0; 148];
+        // Key, name hash, random hash and signature, plus the stamp extension once a stamp is held.
+        let mut payload = [0; 148 + rns_lite_core::identity::ANNOUNCE_EXT_LENGTH];
         let Ok(stamp) = super::announce::endpoint_stamp(ctx, 1) else {
             return RsHandheldStatus::Pending;
         };
