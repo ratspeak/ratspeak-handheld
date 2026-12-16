@@ -1342,6 +1342,7 @@ void LvSettingsScreen::refreshUI() {
         if (_view == SettingsView::ITEM_LIST) rebuildItemList();
         else if (_view == SettingsView::CATEGORY_LIST) rebuildCategoryList();
     }
+    applyQueuedEdit();
     pollPropagationUI();
     FirmwareCheckState fwState = _fwCheckState.load(std::memory_order_acquire);
     if (!firmwareCheckRunning() && fwState != FirmwareCheckState::IDLE && fwState != FirmwareCheckState::RUNNING) {
@@ -2234,6 +2235,9 @@ bool LvSettingsScreen::handleKey(const KeyEvent& event) {
                         }
                         return true;
                     }
+                    if (item.id != SettingId::IdentitySlot && queueBehindSave(item, _editValue)) {
+                        _editing = _numericTyping = false; rebuildItemList(); return true;
+                    }
                     try { if (item.setter) item.setter(_editValue); }
                     catch (const std::bad_alloc&) {
                         if (_ui) _ui->lvStatusBar().showToast("Settings memory unavailable; retry", 2000);
@@ -2314,6 +2318,7 @@ bool LvSettingsScreen::handleKey(const KeyEvent& event) {
                 } else if (item.type == SettingType::TOGGLE) {
                     clearConfirmations();
                     int val = item.getter ? item.getter() : 0;
+                    if (queueBehindSave(item, val ? 0 : 1)) { rebuildItemList(); return true; }
                     try { if (item.setter) item.setter(val ? 0 : 1); }
                     catch (const std::bad_alloc&) {
                         if (_ui) _ui->lvStatusBar().showToast("Settings memory unavailable; retry", 2000);

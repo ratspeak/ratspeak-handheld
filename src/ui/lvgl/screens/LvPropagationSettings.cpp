@@ -11,7 +11,32 @@ using namespace handheld::propagation;
 void LvSettingsScreen::onExit() {
     _viewActive = false;
     ++_fwViewGeneration;
-    ++_propGeneration; _propChoicePending = false;
+    ++_propGeneration; _propChoicePending = false; _queuedEdit = {};
+}
+
+// A choice made while the previous save is still in flight (Offline Inbox ON, then MANUAL) waits
+// for it: that save's publication replaces the editable copy, so applying now would be lost.
+bool LvSettingsScreen::queueBehindSave(const SettingItem& item, int value) {
+    if (!_service || !_service->settingsPending() || item.id == SettingId::None || !item.setter) return false;
+    _queuedEdit = {item.id, value};
+    if (_ui) _ui->lvStatusBar().showToast("Saving; applies next", 1200);
+    return true;
+}
+
+void LvSettingsScreen::applyQueuedEdit() {
+    if (_queuedEdit.id == SettingId::None || !_service || !_cfg || _service->settingsPending()) return;
+    const auto edit = _queuedEdit; _queuedEdit = {};
+    for (auto& item : _items) {
+        if (item.id != edit.id || !item.setter) continue;
+        try { item.setter(edit.value); }
+        catch (const std::bad_alloc&) {
+            if (_ui) _ui->lvStatusBar().showToast("Settings memory unavailable; retry", 2000);
+            return;
+        }
+        applyAndSave();
+        if (_view == SettingsView::ITEM_LIST && !_editing && !_textEditing && !_freqEditing) rebuildItemList();
+        return;
+    }
 }
 
 void LvSettingsScreen::buildPropagationItems(int& idx) {

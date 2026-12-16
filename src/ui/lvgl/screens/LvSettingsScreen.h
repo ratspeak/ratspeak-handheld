@@ -103,6 +103,9 @@ private:
     int _propCategory = -1, _propSelected = 0;
     size_t _propCount = 0;
     bool _propLoading = false, _propFailed = false, _propChoicePending = false;
+    struct QueuedEdit { SettingId id = SettingId::None; int value = 0; } _queuedEdit;
+    bool queueBehindSave(const SettingItem& item, int value);
+    void applyQueuedEdit();
     handheld::propagation::SyncStatus _propStatus = handheld::propagation::SyncStatus::Off;
     bool applyAndSave(bool rebuildItems = false);
     void applyPreset(int presetIdx);
