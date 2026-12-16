@@ -762,8 +762,13 @@ void RustLxmfEngine::attempt(Ticket ticket) {
         }
         value->flags |= ViaLink;
     }
-    if (!_d.links || !_d.resources || route.kind != RS_HANDHELD_ROUTE_DIRECT) {
+    if (!_d.links || !_d.resources) {
         releaseBody(ticket); value->phase = Phase::Settled; setStatus(ticket, LXMFStatus::FAILED); return;
+    }
+    if (route.kind != RS_HANDHELD_ROUTE_DIRECT) {
+        // A Link needs a path: discover it, then fall back as any route failure does.
+        value->route = route; value->flags |= Rediscover;
+        releaseBody(ticket); value->phase = Phase::Ready; value->nextAttempt = now; return;
     }
     const auto linkReady = [&] {
         value->route = route;
