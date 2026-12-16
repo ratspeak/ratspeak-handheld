@@ -384,6 +384,15 @@ void DeviceService::refreshStatus() {
 void DeviceService::pollSends() {
     for (uint8_t slot = 0; slot < ServiceMailbox::NormalSlots; ++slot) {
         auto& pending = _sends[slot];
+        if (pending.waitingSince && !pending.ticket.valid()) {
+            if (_mailbox.cancellationRequested(slot) || _mailbox.request(slot).generation != _status.generation) {
+                pending = {}; complete(slot, Outcome::Cancelled, "Sending cancelled");
+            } else if (int32_t(millis() - pending.retryAt) >= 0) {
+                _retrySince = pending.waitingSince; pending = {};
+                execute(slot); _retrySince = 0;
+            }
+            continue;
+        }
         if (!pending.ticket.valid()) continue;
         const auto ticket = pending.ticket;
         const auto generation = _mailbox.request(slot).generation;
@@ -543,8 +552,14 @@ void DeviceService::execute(uint8_t slot) {
         }
         const auto submitted = _backend.lxmfSubmit(destination.data(), nullptr, 0,
             reinterpret_cast<const uint8_t*>(_scratch), length, request.argument != 0);
-        if (submitted.accepted()) _sends[slot] = {submitted.ticket, false};
-        else complete(slot, Outcome::Failed, "Message not saved; try again");
+        auto& pending = _sends[slot];
+        if (submitted.accepted()) pending = {submitted.ticket, false};
+        else if (submitted.rejection == outgoing::Rejection::Recovering &&
+                 (!_retrySince || millis() - _retrySince < RecoveryWaitMs)) {
+            // Start-up recovery of the outbox takes seconds: hold the send rather than refuse it.
+            pending.waitingSince = _retrySince ? _retrySince : millis() | 1;
+            pending.retryAt = millis() + 250;
+        } else complete(slot, Outcome::Failed, "Message not saved; try again");
         break;
     }
     case Operation::MarkRead: {
