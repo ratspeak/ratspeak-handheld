@@ -4,58 +4,97 @@
 #include "protocol/RustEntropy.h"
 #include "protocol/RustStampWork.h"
 
-// Board stamp timing (built only with RATSPEAK_STAMP_BENCH): each round makes an Offline
-// Inbox stamp at 22.5 in software, the same on the SHA engine, and a Link-request key at
-// 12.5, one at a time on the shared stamp worker, logging one JSON line per result.
+// Board stamp timing (built only with RATSPEAK_STAMP_BENCH). Each round runs the selected
+// variants one at a time on the stamp workers, logging one JSON line per result:
+//   s  Offline Inbox stamp at 22.5, the Lite crates' software SHA-256 (flash) on core 0
+//   i  the same with the firmware's software SHA-256 from internal RAM
+//   h  the same on the SHA engine
+//   d  both cores: the engine on core 0 and internal-RAM software on core 1 at idle priority,
+//      first hit wins
+//   k  Link-request key at 12.5, stepped keys hashed on the engine
+//   l  the same hashed with the Lite crates' software SHA-256
 class StampBench {
 public:
     static constexpr uint16_t InboxCostFp = 5760, LinkCostFp = 3200;
-    bool start(uint8_t rounds, uint64_t now) {
+    static constexpr const char* AllVariants = "sihdkl";
+    // `variants` is a subset of "sihdkl" in any order; empty selects all.
+    bool start(uint8_t rounds, const char* variants, uint64_t now) {
         if (busy() || !rounds) return false;
-        _rounds = rounds; _round = 0; _step = Step::InboxSoftware; _work.reset();
-        Serial.printf("[STAMP-BENCH] {\"start\":true,\"rounds\":%u}\n", unsigned(rounds));
+        _count = 0;
+        for (const char* v = variants && *variants ? variants : AllVariants; *v && _count < sizeof _order; ++v)
+            if (strchr(AllVariants, *v) && !memchr(_order, *v, _count)) _order[_count++] = *v;
+        if (!_count) return false;
+        _rounds = rounds; _round = 0; _index = 0;
+        Serial.printf("[STAMP-BENCH] {\"start\":true,\"rounds\":%u,\"variants\":\"%.*s\"}\n", unsigned(rounds),
+                      int(_count), _order);
         return next(now);
     }
-    bool busy() const { return _step != Step::Idle; }
+    bool busy() const { return _active; }
     void poll(uint64_t now) {
-        if (!busy()) return;
+        if (!_active) return;
         _work.poll(now);
-        if (_work.busy()) return;
-        const auto& progress = _work.progress();
-        const bool done = _work.state() == RustStampWork::State::Complete;
-        const uint64_t ms = _work.elapsedMs() ? _work.elapsedMs() : 1;
-        Serial.printf("[STAMP-BENCH] {\"round\":%u,\"kind\":\"%s\",\"cost\":%u.%02u,\"sha\":\"%s\",\"result\":\"%s\","
-                      "\"attempts\":%llu,\"elapsed_ms\":%llu,\"rate\":%llu,\"slice_us\":%lu}\n",
-                      unsigned(_round + 1), _step == Step::Link ? "link" : "inbox", unsigned(_work.costFp() / 256),
-                      unsigned((_work.costFp() % 256) * 100 / 256), _work.usedHardware() ? "hw" : "sw",
-                      done ? "complete" : "failed", (unsigned long long)progress.attempts,
-                      (unsigned long long)_work.elapsedMs(), (unsigned long long)(progress.attempts * 1000 / ms),
-                      (unsigned long)_work.maxSliceUs());
-        _work.reset();
-        _step = _step == Step::InboxSoftware ? Step::InboxHardware :
-                _step == Step::InboxHardware ? Step::Link : Step::InboxSoftware;
-        if (_step == Step::InboxSoftware && ++_round >= _rounds) {
-            _step = Step::Idle;
-            Serial.println("[STAMP-BENCH] {\"done\":true}");
-            return;
+        _other.poll(now);
+        const bool dual = variant() == 'd';
+        const bool done = _work.state() == RustStampWork::State::Complete ||
+                          (dual && _other.state() == RustStampWork::State::Complete);
+        if (!done && (_work.busy() || (dual && _other.busy()))) return;
+        // First hit wins; the other search stops and its attempts still count.
+        const uint32_t otherAttempts = dual ? (_other.busy() ? _other.attempts() : uint32_t(_other.progress().attempts)) : 0;
+        const uint32_t mainAttempts = _work.busy() ? _work.attempts() : uint32_t(_work.progress().attempts);
+        const uint64_t elapsed = now - _startedMs ? now - _startedMs : 1;
+        const uint64_t attempts = uint64_t(mainAttempts) + otherAttempts;
+        const bool link = variant() == 'k' || variant() == 'l';
+        const uint16_t cost = link ? LinkCostFp : InboxCostFp;
+        Serial.printf("[STAMP-BENCH] {\"round\":%u,\"variant\":\"%c\",\"kind\":\"%s\",\"cost\":%u.%02u,\"sha\":\"%s\","
+                      "\"result\":\"%s\",\"attempts\":%llu,\"attempts_core1\":%lu,\"elapsed_ms\":%llu,\"rate\":%llu,"
+                      "\"slice_us\":%lu}\n",
+                      unsigned(_round + 1), variant(), link ? "link" : "inbox", unsigned(cost / 256),
+                      unsigned((cost % 256) * 100 / 256),
+                      dual ? "hw+iram" : RustStampWork::hashName(_work.usedHash()), done ? "complete" : "failed",
+                      (unsigned long long)attempts, (unsigned long)otherAttempts, (unsigned long long)elapsed,
+                      (unsigned long long)(attempts * 1000 / elapsed), (unsigned long)_work.maxSliceUs());
+        _work.reset(); _other.reset();
+        if (++_index == _count) {
+            _index = 0;
+            if (++_round >= _rounds) {
+                _active = false;
+                Serial.println("[STAMP-BENCH] {\"done\":true}");
+                return;
+            }
         }
         next(now);
     }
 private:
-    enum class Step : uint8_t { Idle, InboxSoftware, InboxHardware, Link };
+    char variant() const { return _order[_index]; }
     bool next(uint64_t now) {
         uint8_t material[32], seed[32];
         RustEntropy::fill(material, sizeof material);
-        const bool started = _step == Step::Link
-            ? (RustEntropy::fill(seed, sizeof seed), _work.startLink(material, seed, LinkCostFp, now))
-            : _work.startMessage(material, 1, InboxCostFp, now, _step == Step::InboxHardware);
+        bool started = false;
+        using Hash = RustStampWork::Hash;
+        switch (variant()) {
+        case 's': started = _work.startMessage(material, 1, InboxCostFp, now, Hash::Lite); break;
+        case 'i': started = _work.startMessage(material, 1, InboxCostFp, now, Hash::Internal); break;
+        case 'h': started = _work.startMessage(material, 1, InboxCostFp, now, Hash::Engine); break;
+        case 'd':
+            started = _work.startMessage(material, 1, InboxCostFp, now, Hash::Engine) &&
+                      _other.startMessage(material, 1, InboxCostFp, now, Hash::Internal, true);
+            break;
+        case 'k': case 'l':
+            RustEntropy::fill(seed, sizeof seed);
+            started = _work.startLink(material, seed, LinkCostFp, now, variant() == 'k' ? Hash::Engine : Hash::Lite);
+            break;
+        }
+        _active = started;
+        _startedMs = now;
         if (!started) {
+            _work.reset(); _other.reset();
             Serial.println("[STAMP-BENCH] {\"error\":\"worker unavailable\"}");
-            _step = Step::Idle;
         }
         return started;
     }
-    RustStampWork _work;
-    Step _step = Step::Idle;
-    uint8_t _round = 0, _rounds = 0;
+    RustStampWork _work, _other;
+    uint64_t _startedMs = 0;
+    char _order[6] = {};
+    uint8_t _count = 0, _index = 0, _round = 0, _rounds = 0;
+    bool _active = false;
 };

@@ -35,7 +35,13 @@ lxst-embedded = { path = "../../rsLXST/crates/lxst-embedded" }
 # the trusted ../rsReticulum / ../rsLXMF.
 rns-lite-core = { path = "../../rsReticulumLite" }
 lxmf-lite-core = { path = "../../rsLXMFLite" }
-sha2 = { version = "0.10", default-features = false }
+# Rolled compression: the unrolled one is 12 KB of flash code per block against a 16 KB
+# instruction cache that both cores share with PSRAM traffic.
+sha2 = { version = "0.10", default-features = false, features = ["force-soft-compact"] }
+# Link-request key searches step points directly; versions and features follow the Lite crates.
+curve25519-dalek = { version = "5.1", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 zeroize = { version = "1", default-features = false }
 
 [lints.rust]
@@ -48,6 +54,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
-# Stamp searches are bound by SHA-256: optimize it for speed in the size-optimized image.
+# Stamp searches are bound by SHA-256: optimize its (compact) compression for speed.
 [profile.xtensa.package.sha2]
 opt-level = 3

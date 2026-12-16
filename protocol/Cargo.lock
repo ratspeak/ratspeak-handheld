@@ -292,11 +292,14 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 name = "ratspeak-handheld-protocol"
 version = "0.0.1"
 dependencies = [
+ "curve25519-dalek",
+ "ed25519-dalek",
  "lxmf-lite-core",
  "lxst-codec2",
  "lxst-embedded",
  "rns-lite-core",
  "sha2 0.10.9",
+ "x25519-dalek",
  "zeroize",
 ]
 

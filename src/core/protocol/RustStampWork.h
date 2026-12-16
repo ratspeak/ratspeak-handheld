@@ -11,13 +11,13 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <hal/sha_hal.h>
 #include <sha/sha_dma.h>
 #endif
 
-// Measurable switch for the ESP32-S3 SHA engine on message stamps; board timings decide it.
+// ESP32-S3 SHA engine for stamp searches: 86k inbox attempts/s on a T-Deck Plus against a few
+// hundred in software (T6). Every stamp it finds is re-checked in software.
 #ifndef RATSPEAK_STAMP_HW_SHA
-#define RATSPEAK_STAMP_HW_SHA 0
+#define RATSPEAK_STAMP_HW_SHA 1
 #endif
 
 // A job owns all its inputs. Only the worker touches its Rust handle, and the
@@ -27,6 +27,11 @@ class RustStampWork {
 public:
     enum class State : uint8_t { Idle, Searching, Complete, Exhausted, Cancelled, Failed };
     enum class Kind : uint8_t { Recipient, Propagation, Destination, Link };
+    // How candidates are hashed: the Lite crates' SHA-256, the SHA engine, or the firmware's own
+    // SHA-256 from internal RAM. Every stamp found outside Lite is re-checked by Lite.
+    enum class Hash : uint8_t { Lite, Engine, Internal };
+    static const char* hashName(Hash hash) { return hash == Hash::Engine ? "hw" : hash == Hash::Internal ? "iram" : "sw"; }
+    static Hash defaultHash() { return hardwareSha() ? Hash::Engine : Hash::Lite; }
     static constexpr uint16_t MaxCostFp = RS_HANDHELD_STAMP_COST_MAX_FP;
     // Provisional bound on one message or Offline Inbox stamp; board timings set it.
     static constexpr uint64_t MessageLimitMs = 600000;
@@ -36,34 +41,39 @@ public:
     RustStampWork& operator=(const RustStampWork&) = delete;
 
     bool start(const uint8_t material[32], uint8_t kind, uint16_t costFp, uint64_t now) {
-        return startMessage(material, kind, costFp, now, hardwareSha());
+        return startMessage(material, kind, costFp, now, defaultHash());
     }
-    // `hardware` selects the SHA engine for this job (the timing bench sets it explicitly).
+    // The timing bench picks the hash and core explicitly.
+    // `otherCore` runs it in software on core 1 below every application task (timing bench).
     bool startMessage(const uint8_t material[32], uint8_t kind, uint16_t costFp, uint64_t now,
-                      bool hardware) {
+                      Hash hash, bool otherCore = false) {
         if (_job || !material || kind > 1 || costFp > MaxCostFp) return false;
         if (costFp == 0) {
             reset(); _state = State::Complete; return true;
         }
         uint8_t seed[32]; RustEntropy::fill(seed, sizeof seed);
-        const bool admitted = submit(material, 32, seed, Kind(kind), costFp, now, hardware);
+        const bool admitted = submit(material, 32, seed, Kind(kind), costFp, now, hash, otherCore);
         wipe(seed, sizeof seed);
         if (admitted) _limitMs = MessageLimitMs;
         return admitted;
     }
     bool startDestination(const uint8_t material[90], uint16_t costFp, uint64_t now) {
         uint8_t seed[32]; RustEntropy::fill(seed, sizeof seed);
-        const bool admitted = submit(material, 90, seed, Kind::Destination, costFp, now, false);
+        const bool admitted = submit(material, 90, seed, Kind::Destination, costFp, now, defaultHash());
         wipe(seed, sizeof seed);
         return admitted;
     }
     bool startLink(const uint8_t destination[16], const uint8_t edSeed[32], uint16_t costFp, uint64_t now) {
-        return submit(destination, 16, edSeed, Kind::Link, costFp, now, false);
+        return startLink(destination, edSeed, costFp, now, defaultHash());
+    }
+    bool startLink(const uint8_t destination[16], const uint8_t edSeed[32], uint16_t costFp, uint64_t now,
+                   Hash hash) {
+        return submit(destination, 16, edSeed, Kind::Link, costFp, now, hash);
     }
     void poll(uint64_t now) {
         if (!_job) return;
 #ifdef ARDUINO
-        kick(now);
+        kick(now, _job->worker);
 #else
         _job->step();
 #endif
@@ -79,18 +89,25 @@ public:
                 return;
             }
             if (_limitMs && now - _startedMs >= _limitMs) {
-                const uint64_t ms = now - _startedMs;
+                // The record of the stopped search stays readable until the next start or reset.
+                const uint32_t tried = attempts();
+                const uint16_t cost = _cost;
+                const Hash hash = _job->hash;
+                const uint32_t slice = _job->maxSliceUs;
+                const uint64_t started = _startedMs;
+                reset();
+                _state = State::Failed; _progress.attempts = tried; _cost = cost; _hash = hash;
+                _maxSliceUs = slice; _startedMs = started; _elapsedMs = now - started;
                 Serial.printf("[STAMP] stopped at the time limit, cost=%u/256 attempts=%lu elapsed=%lums rate=%lu/s sha=%s\n",
-                              unsigned(_cost), (unsigned long)attempts(), (unsigned long)ms,
-                              (unsigned long)(uint64_t(attempts()) * 1000 / ms), _job->hardware ? "hw" : "sw");
-                reset(); _state = State::Failed;
+                              unsigned(_cost), (unsigned long)tried, (unsigned long)_elapsedMs,
+                              (unsigned long)(uint64_t(tried) * 1000 / _elapsedMs), hashName(_hash));
             }
             return;
         }
         _state = state;
         _progress = _job->progress;
         _maxSliceUs = _job->maxSliceUs;
-        _hardware = _job->hardware;
+        _hash = _job->hash;
         _elapsedMs = now - _startedMs;
         _job->release(); _job = nullptr;
     }
@@ -106,7 +123,7 @@ public:
         wipe(_progress.stamp, sizeof _progress.stamp);
         _progress = {}; _state = State::Idle; _maxSliceUs = 0;
         _lastActive = 0; _lastSlice = 0; _startedMs = 0; _elapsedMs = 0; _limitMs = 0;
-        _cost = 0; _hardware = false;
+        _cost = 0; _hash = Hash::Lite;
     }
     bool busy() const { return _job != nullptr; }
     State state() const { return _state; }
@@ -116,7 +133,7 @@ public:
     uint64_t startedMs() const { return _startedMs; }
     uint64_t elapsedMs() const { return _elapsedMs; }
     uint16_t costFp() const { return _cost; }
-    bool usedHardware() const { return _hardware; }
+    Hash usedHash() const { return _hash; }
     uint32_t attempts() const {
         return _job ? _job->published.load(std::memory_order_relaxed) : uint32_t(_progress.attempts);
     }
@@ -127,7 +144,7 @@ public:
         const uint64_t ms = _elapsedMs ? _elapsedMs : 1;
         Serial.printf("[STAMP] %s ready, cost=%u/256 attempts=%llu elapsed=%lums rate=%lu/s slice=%luus sha=%s\n",
                       what, unsigned(_cost), (unsigned long long)attempts, (unsigned long)_elapsedMs,
-                      (unsigned long)(attempts * 1000 / ms), (unsigned long)_maxSliceUs, _hardware ? "hw" : "sw");
+                      (unsigned long)(attempts * 1000 / ms), (unsigned long)_maxSliceUs, hashName(_hash));
     }
     static bool hardwareSha() { return _hardwareSha.load(std::memory_order_relaxed); }
     static void setHardwareSha(bool on) { _hardwareSha.store(on, std::memory_order_relaxed); }
@@ -137,21 +154,11 @@ private:
         volatile uint8_t* p = bytes;
         while (count--) *p++ = 0;
     }
+    // SHA-256 of a short message from internal RAM (StampEngine.cpp): in software, and on the
+    // engine, which the caller holds for the slice.
+    static void internalHash(const uint8_t* data, size_t length, uint8_t* digest);
 #ifdef ARDUINO
-    // One SHA-256 of `material || nonce` on the engine: the message block, then the
-    // constant padding block of a 64-byte message. Callers hold the engine for the slice.
-    static void engineBlock(const uint8_t* block, uint8_t* digest) {
-        alignas(4) static constexpr uint8_t Padding[64] = {0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x00};
-        alignas(4) uint8_t words[64];
-        memcpy(words, block, sizeof words);
-        sha_hal_hash_block(SHA2_256, words, 16, true);
-        sha_hal_hash_block(SHA2_256, Padding, 16, false);
-        alignas(4) uint8_t state[32];
-        sha_hal_read_digest(SHA2_256, state);
-        memcpy(digest, state, sizeof state);
-    }
+    static void engineHash(const uint8_t* data, size_t length, uint8_t* digest);
 #endif
     struct Job {
         std::atomic<unsigned> refs{1};
@@ -165,7 +172,8 @@ private:
         uint32_t maxSliceUs = 0, slice = 0;
         uint16_t cost = 0;
         Kind kind = Kind::Recipient;
-        bool hardware = false;
+        uint8_t worker = 0;
+        Hash hash = Hash::Lite;
 
         ~Job() {
             rs_handheld_stamp_destroy(message);
@@ -178,52 +186,53 @@ private:
         }
         bool foreground() const { return kind != Kind::Destination; }
         bool create() {
-            if (kind == Kind::Recipient || kind == Kind::Propagation) {
 #ifdef ARDUINO
-                const rs_handheld_sha256_block_fn hash = hardware ? engineBlock : nullptr;
+            const rs_handheld_sha256_fn hash = this->hash == Hash::Engine ? engineHash :
+                this->hash == Hash::Internal ? internalHash : nullptr;
 #else
-                const rs_handheld_sha256_block_fn hash = nullptr;
+            const rs_handheld_sha256_fn hash = nullptr;
 #endif
-                slice = 256;
+            slice = minSlice();
+            if (kind == Kind::Recipient || kind == Kind::Propagation)
                 return rs_handheld_stamp_create(material, cost, seed, hash, &message) == RS_HANDHELD_OK;
-            }
-            // An X25519 candidate costs far more than a hash.
-            slice = kind == Kind::Link ? 2 : 256;
-            return rs_handheld_network_stamp_create(kind == Kind::Link, material, cost, seed, &network) ==
+            return rs_handheld_network_stamp_create(kind == Kind::Link, material, cost, seed, hash, &network) ==
                 RS_HANDHELD_OK;
         }
-        uint32_t maxSlice() const {
-            return message ? RS_HANDHELD_STAMP_STEP_MAX : kind == Kind::Link ? 8 : 1024;
-        }
+        // Link keys come in batches sharing one field inversion; hashes in any number.
+        uint32_t minSlice() const { return kind == Kind::Link ? RS_HANDHELD_LINK_BATCH : 1; }
+        uint32_t maxSlice() const { return kind == Kind::Link ? 4 * RS_HANDHELD_LINK_BATCH : RS_HANDHELD_STAMP_STEP_MAX; }
         bool step() {
             if (cancelled.load(std::memory_order_relaxed)) return finish(State::Cancelled);
             if (!message && !network) {
                 const bool created = create();
-                // A Link search keeps its Ed25519 seed for the request; others only seed the search.
-                wipe(seed, sizeof seed);
+                // A Link seed stays for a software restart; the caller keeps it for the request anyway.
+                if (kind != Kind::Link) wipe(seed, sizeof seed);
                 if (!created) return finish(State::Failed);
             }
 #ifdef ARDUINO
             const uint32_t began = micros();
-            if (message && hardware) esp_sha_acquire_hardware();
+            const bool engine = hash == Hash::Engine;
+            if (engine) esp_sha_acquire_hardware();
 #endif
             const auto status = message
                 ? rs_handheld_stamp_step(message, slice, &progress)
                 : rs_handheld_network_stamp_step(network, slice, RustEntropy::fill, &progress);
 #ifdef ARDUINO
-            if (message && hardware) esp_sha_release_hardware();
+            if (engine) esp_sha_release_hardware();
             const uint32_t elapsed = uint32_t(micros() - began);
             if (elapsed > maxSliceUs) maxSliceUs = elapsed;
             // Slices of roughly 4-16 ms: long enough to amortize the yield, short enough to stop.
             if (elapsed < 4000 && slice < maxSlice()) slice *= 2;
-            else if (elapsed > 16000 && slice > 1) slice /= 2;
+            else if (elapsed > 16000 && slice > minSlice()) slice /= 2;
 #endif
-            if (status == RS_HANDHELD_ERR_INTERNAL && message && hardware) {
-                // The engine disagreed with software: stamp in software from here on.
+            if (status == RS_HANDHELD_ERR_INTERNAL && hash != Hash::Lite) {
+                // The hash disagreed with Lite's: stamp with Lite's from here on.
                 Serial.println("[STAMP] SHA engine result refused; using software");
-                _hardwareSha.store(false, std::memory_order_relaxed);
-                rs_handheld_stamp_destroy(message); message = nullptr; hardware = false;
-                RustEntropy::fill(seed, sizeof seed);
+                if (hash == Hash::Engine) _hardwareSha.store(false, std::memory_order_relaxed);
+                rs_handheld_stamp_destroy(message); message = nullptr;
+                rs_handheld_network_stamp_destroy(network); network = nullptr;
+                hash = Hash::Lite;
+                if (kind != Kind::Link) RustEntropy::fill(seed, sizeof seed);
                 return false;
             }
             if (status != RS_HANDHELD_OK) return finish(State::Failed);
@@ -242,28 +251,29 @@ private:
     };
 
     bool submit(const uint8_t* material, size_t length, const uint8_t seed[32], Kind kind,
-                uint16_t cost, uint64_t now, bool hardware) {
+                uint16_t cost, uint64_t now, Hash hash, bool otherCore = false) {
         if (_job || !material || !seed) return false;
+        const uint8_t worker = otherCore ? 1 : 0;
 #ifdef ARDUINO
-        kick(now);
-        if (!_running.load(std::memory_order_acquire)) return false;
+        kick(now, worker);
+        if (!_running[worker].load(std::memory_order_acquire)) return false;
 #endif
         auto* job = new (std::nothrow) Job;
         if (!job) return false;
         memcpy(job->material, material, length);
         memcpy(job->seed, seed, sizeof job->seed);
-        job->kind = kind; job->cost = cost; job->hardware = hardware;
+        job->kind = kind; job->cost = cost; job->hash = hash; job->worker = worker;
 #ifdef ARDUINO
         job->refs.store(2, std::memory_order_relaxed);
         bool queued = false;
-        for (auto& slot : _jobs) {
+        for (auto& slot : _jobs[worker]) {
             Job* empty = nullptr;
             if (slot.compare_exchange_strong(empty, job, std::memory_order_release)) {
                 queued = true; break;
             }
         }
         if (!queued) { delete job; return false; }
-        kick(now);
+        kick(now, worker);
 #endif
         reset(); _job = job; _state = State::Searching;
         _lastActive = _startedMs = now; _cost = cost;
@@ -272,11 +282,12 @@ private:
 
     inline static std::atomic<bool> _hardwareSha{RATSPEAK_STAMP_HW_SHA != 0};
 #ifdef ARDUINO
-    // All protocol clients share one task and queue. The worker does no I/O
+    // All protocol clients share one task and queue on core 0 (worker 0). The worker does no I/O
     // other than entropy and yields to the radio/service and idle tasks after every slice.
-    inline static std::atomic<Job*> _jobs[6]{};
-    inline static std::atomic<bool> _running{false};
-    inline static uint64_t _retryAt = 0; // protocol owner only
+    // Worker 1 runs on core 1 at idle priority, so it only uses time no application task wants.
+    inline static std::atomic<Job*> _jobs[2][6]{};
+    inline static std::atomic<bool> _running[2]{};
+    inline static uint64_t _retryAt[2] = {}; // protocol owner only
     // Core 0's idle task feeds the task watchdog, and the service task shares this priority:
     // together they can starve it, so the worker sleeps whenever idle has not run for 250 ms.
     static constexpr TickType_t IdleGapTicks = pdMS_TO_TICKS(250);
@@ -292,8 +303,8 @@ private:
                xTaskGetTickCount() - _idleSeen.load(std::memory_order_relaxed) > IdleGapTicks)
             vTaskDelay(pdMS_TO_TICKS(10));
     }
-    static void kick(uint64_t now) {
-        if (_running.load(std::memory_order_acquire) || now < _retryAt) return;
+    static void kick(uint64_t now, uint8_t worker) {
+        if (_running[worker].load(std::memory_order_acquire) || now < _retryAt[worker]) return;
         constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
         constexpr size_t stack = handheld::ResourceBudget::StampWorkerStack;
         using Budget = handheld::ResourceBudget;
@@ -302,29 +313,32 @@ private:
 #else
         constexpr size_t floor = Budget::LargeInternalFree;
 #endif
-        _retryAt = now + 1000;
+        _retryAt[worker] = now + 1000;
         if (heap_caps_get_free_size(caps) < floor + stack + 1024 ||
             heap_caps_get_largest_free_block(caps) < stack + 1024) return;
         bool idle = false;
-        if (!_running.compare_exchange_strong(idle, true)) return;
+        if (!_running[worker].compare_exchange_strong(idle, true)) return;
         if (!_idleHooked) {
             _idleSeen.store(xTaskGetTickCount(), std::memory_order_relaxed);
             _idleHooked = esp_register_freertos_idle_hook_for_cpu(noteIdle, 0) == ESP_OK;
         }
-        if (xTaskCreatePinnedToCore(run, "ratspeak-stamp", stack, nullptr, 1, nullptr, 0) != pdPASS)
-            _running.store(false, std::memory_order_release);
+        if (xTaskCreatePinnedToCore(run, worker ? "ratspeak-stamp1" : "ratspeak-stamp", stack,
+                reinterpret_cast<void*>(uintptr_t(worker)), worker ? tskIDLE_PRIORITY : 1, nullptr, worker) != pdPASS)
+            _running[worker].store(false, std::memory_order_release);
     }
-    static void run(void*) {
+    static void run(void* argument) {
+        const auto worker = uint8_t(reinterpret_cast<uintptr_t>(argument));
+        auto& jobs = _jobs[worker];
         uint32_t idleSince = millis();
         while (true) {
             // Message and Link stamps hold up something a person is waiting for; background
             // destination mining waits while any of them is queued.
             bool busy = false, foreground = false;
-            for (auto& slot : _jobs) {
+            for (auto& slot : jobs) {
                 const auto* job = slot.load(std::memory_order_acquire);
                 foreground |= job && job->foreground();
             }
-            for (auto& slot : _jobs) {
+            for (auto& slot : jobs) {
                 auto* job = slot.load(std::memory_order_acquire);
                 if (!job) continue;
                 busy = true;
@@ -336,13 +350,14 @@ private:
                     slot.store(nullptr, std::memory_order_release);
                     job->release();
                 }
-                yieldToIdle();
+                if (worker) taskYIELD();
+                else yieldToIdle();
             }
             if (busy) idleSince = millis();
             else if (uint32_t(millis() - idleSince) >= 15000) break;
             else vTaskDelay(1);
         }
-        _running.store(false, std::memory_order_release);
+        _running[worker].store(false, std::memory_order_release);
         vTaskDelete(nullptr);
     }
 #endif
@@ -352,7 +367,7 @@ private:
     uint32_t _lastSlice = 0, _maxSliceUs = 0;
     uint16_t _cost = 0;
     State _state = State::Idle;
-    bool _hardware = false;
+    Hash _hash = Hash::Lite;
 };
 static_assert(sizeof(RustStampWork) <= handheld::ResourceBudget::StampOwner,
               "Stamp result handle exceeds its retained budget");

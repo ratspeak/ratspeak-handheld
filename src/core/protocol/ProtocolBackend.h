@@ -47,7 +47,7 @@ public:
     // True once after a USB host completed the stamps the device needs.
     virtual bool takeStampsProvided() { return false; }
     // Board stamp timing; only images built with RATSPEAK_STAMP_BENCH support it.
-    virtual bool startStampBench(uint8_t) { return false; }
+    virtual bool startStampBench(uint8_t, const char*) { return false; }
 
     // Endpoint / transport state.
     virtual bool isTransportActive() const = 0;

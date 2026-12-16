@@ -1,14 +1,25 @@
 //! One explicitly owned, fallibly allocated proof-of-work job per firmware owner.
 use super::*;
+use curve25519_dalek::edwards::EdwardsPoint;
+use curve25519_dalek::scalar::Scalar;
 use lxmf_lite_core::stamp::{Progress, StampSearch, non_expanded_value};
 use rns_lite_core::stamps::{
-    NetworkStampSearch, Progress as NetworkProgress, STAMP_COST_CAP_FP, StampTarget,
-    stamp_value_fp_from_hash, target_from_fp,
+    NetworkStampSearch, Progress as NetworkProgress, STAMP_COST_CAP_FP, StampTarget, stamp_hash,
+    stamp_valid_fp, stamp_value_fp, stamp_value_fp_from_hash, target_from_fp, workblock_prefix,
 };
+use sha2::Sha256;
+use zeroize::Zeroize;
 
-/// SHA-256 of one 64-byte message (`material || nonce`), supplied by firmware
-/// to run the search on a hardware hash engine.
-pub type RsHandheldSha256Block = unsafe extern "C" fn(block: *const u8, digest: *mut u8);
+/// SHA-256 of a short message, supplied by firmware to run searches on a
+/// hardware hash engine. Every stamp it finds is re-checked in software.
+pub type RsHandheldSha256 = unsafe extern "C" fn(data: *const u8, length: usize, digest: *mut u8);
+
+fn digest(hash: RsHandheldSha256, message: &[u8]) -> [u8; 32] {
+    let mut out = [0; 32];
+    // SAFETY: the firmware hash reads `message` and writes 32 bytes.
+    unsafe { hash(message.as_ptr(), message.len(), out.as_mut_ptr()) };
+    out
+}
 
 pub struct RsHandheldStamp {
     search: MessageSearch,
@@ -23,7 +34,7 @@ enum MessageSearch {
         target: StampTarget,
         cost_fp: u16,
         attempts: u64,
-        hash: RsHandheldSha256Block,
+        hash: RsHandheldSha256,
         progress: Progress,
     },
 }
@@ -63,12 +74,145 @@ enum NetworkSearch {
         search: NetworkStampSearch,
         nonce: [u8; 14],
     },
-    Link(rns_link::LinkRequestKeySearch),
+    /// The same nonce walk on the hardware hash; a found stamp is re-checked in software.
+    DestinationHardware {
+        message: [u8; 104],
+        target: StampTarget,
+        cost_fp: u16,
+        attempts: u64,
+        hash: RsHandheldSha256,
+        found: Option<u32>,
+    },
+    Link(Box<LinkKeySearch>),
+}
+
+/// Link-request key search over successive keys `k, k + 8, k + 16, …` from a random clamped
+/// `k`: each candidate's point is the previous one plus `8·B`, and a batch shares one field
+/// inversion on the way to Montgomery `u`, instead of a basepoint multiplication per key.
+/// Keys stay clamped, so X25519 uses them as they are; a found key is re-derived and its stamp
+/// re-checked with the Lite validator. Only the chosen key is ever disclosed (as its public key).
+pub struct LinkKeySearch {
+    material: [u8; DESTINATION_LENGTH + 32],
+    prefix: Sha256,
+    next: [u8; 32],
+    point: Option<EdwardsPoint>,
+    step: EdwardsPoint,
+    points: [EdwardsPoint; LINK_BATCH],
+    target: StampTarget,
+    cost_fp: u16,
+    attempts: u64,
+    hash: Option<RsHandheldSha256>,
+    found: Option<([u8; 32], u32)>,
+}
+
+impl Drop for LinkKeySearch {
+    fn drop(&mut self) {
+        self.next.zeroize();
+        if let Some((key, _)) = &mut self.found {
+            key.zeroize();
+        }
+    }
+}
+
+/// Candidates sharing one inversion (`RS_HANDHELD_LINK_BATCH`); firmware steps whole batches.
+pub const LINK_BATCH: usize = 16;
+
+/// `key + 8 * count` when it stays a clamped X25519 scalar (bit 254 set, bit 255 clear).
+fn advance_clamped(key: &[u8; 32], count: usize) -> Option<[u8; 32]> {
+    let mut out = *key;
+    let mut carry = 8u32 * count as u32;
+    for byte in out.iter_mut() {
+        let sum = u32::from(*byte) + (carry & 0xff);
+        *byte = sum as u8;
+        carry = (carry >> 8) + (sum >> 8);
+    }
+    (carry == 0 && out[31] & 0xc0 == 0x40).then_some(out)
+}
+
+impl LinkKeySearch {
+    fn new(
+        destination: &[u8; DESTINATION_LENGTH],
+        ed25519_seed: &[u8; 32],
+        cost_fp: u16,
+        hash: Option<RsHandheldSha256>,
+    ) -> Option<Self> {
+        let ed_pub = ed25519_dalek::SigningKey::from_bytes(ed25519_seed).verifying_key();
+        let material = rns_link::link_stamp_material(destination, ed_pub.as_bytes());
+        Some(Self {
+            prefix: workblock_prefix(&material),
+            material,
+            next: [0; 32],
+            point: None,
+            step: EdwardsPoint::mul_base(&Scalar::from(8u8)),
+            points: [EdwardsPoint::default(); LINK_BATCH],
+            target: target_from_fp(cost_fp).ok()?,
+            cost_fp,
+            attempts: 0,
+            hash,
+            found: None,
+        })
+    }
+
+    fn reseed(&mut self, fill: &mut dyn FnMut(&mut [u8; 32])) {
+        fill(&mut self.next);
+        self.next[0] &= 248;
+        self.next[31] = (self.next[31] & 127) | 64;
+        self.point = Some(EdwardsPoint::mul_base_clamped(self.next));
+    }
+
+    fn step(&mut self, budget: u32, fill: &mut dyn FnMut(&mut [u8; 32])) -> Option<()> {
+        let mut left = budget as usize;
+        while left > 0 && self.found.is_none() {
+            let count = left.min(LINK_BATCH);
+            let after = advance_clamped(&self.next, count);
+            let (Some(first), Some(after)) = (self.point, after) else {
+                self.reseed(fill);
+                continue;
+            };
+            let points = &mut self.points;
+            points[0] = first;
+            for i in 1..count {
+                points[i] = points[i - 1] + self.step;
+            }
+            let keys = EdwardsPoint::to_montgomery_batch(&points[..count]);
+            for (i, public) in keys.iter().enumerate() {
+                let public = public.as_bytes();
+                let hash = match self.hash {
+                    Some(hash) => {
+                        let mut message = [0u8; DESTINATION_LENGTH + 64];
+                        message[..self.material.len()].copy_from_slice(&self.material);
+                        message[self.material.len()..].copy_from_slice(public);
+                        digest(hash, &message)
+                    }
+                    None => stamp_hash(&self.prefix, public),
+                };
+                self.attempts += 1;
+                if self.target.accepts(&hash) {
+                    let mut key = advance_clamped(&self.next, i)?;
+                    let derived =
+                        x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(key));
+                    if derived.as_bytes() != public
+                        || !stamp_valid_fp(public, self.cost_fp, &self.material).unwrap_or(false)
+                    {
+                        key.zeroize();
+                        return None;
+                    }
+                    self.found = Some((key, stamp_value_fp(&self.material, public)));
+                    break;
+                }
+            }
+            self.point = Some(self.points[count - 1] + self.step);
+            self.next = after;
+            left -= count;
+        }
+        Some(())
+    }
 }
 
 /// Start a detached destination stamp (kind 0, 90 bytes of public material)
 /// or a Link key search (kind 1, 16-byte destination in the material buffer).
 /// The seed is an initial nonce for kind 0 and an Ed25519 private seed for kind 1.
+/// `hash`, when given, runs every candidate through the firmware's hardware hash.
 /// # Safety
 /// `material` and `seed` are readable for the declared sizes; `out` is writable.
 #[unsafe(no_mangle)]
@@ -77,6 +221,7 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_create(
     material: *const [u8; 90],
     cost_fp: u16,
     seed: *const [u8; 32],
+    hash: Option<RsHandheldSha256>,
     out: *mut *mut RsHandheldNetworkStamp,
 ) -> RsHandheldStatus {
     guard(|| {
@@ -85,20 +230,39 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_create(
         }
         let material = unsafe { &*material };
         let seed = unsafe { &*seed };
-        let search = if kind == 0 {
-            let Ok(search) = NetworkStampSearch::new(material, cost_fp, u64::MAX) else {
-                return RsHandheldStatus::ErrUnsupported;
-            };
-            NetworkSearch::Destination {
-                search,
-                nonce: seed[..14].try_into().unwrap(),
+        let search = match (kind, hash) {
+            (0, None) => {
+                let Ok(search) = NetworkStampSearch::new(material, cost_fp, u64::MAX) else {
+                    return RsHandheldStatus::ErrUnsupported;
+                };
+                NetworkSearch::Destination {
+                    search,
+                    nonce: seed[..14].try_into().unwrap(),
+                }
             }
-        } else {
-            let destination = material[..16].try_into().unwrap();
-            let Ok(search) = rns_link::LinkRequestKeySearch::new(destination, seed, cost_fp) else {
-                return RsHandheldStatus::ErrUnsupported;
-            };
-            NetworkSearch::Link(search)
+            (0, Some(hash)) => {
+                let Ok(target) = target_from_fp(cost_fp) else {
+                    return RsHandheldStatus::ErrUnsupported;
+                };
+                let mut message = [0; 104];
+                message[..90].copy_from_slice(material);
+                message[90..].copy_from_slice(&seed[..14]);
+                NetworkSearch::DestinationHardware {
+                    message,
+                    target,
+                    cost_fp,
+                    attempts: 0,
+                    hash,
+                    found: None,
+                }
+            }
+            _ => {
+                let destination = material[..16].try_into().unwrap();
+                let Some(search) = LinkKeySearch::new(destination, seed, cost_fp, hash) else {
+                    return RsHandheldStatus::ErrUnsupported;
+                };
+                NetworkSearch::Link(Box::new(search))
+            }
         };
         let raw =
             unsafe { alloc::alloc::alloc(core::alloc::Layout::new::<RsHandheldNetworkStamp>()) }
@@ -114,8 +278,14 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_create(
     })
 }
 
+fn next_nonce(nonce: &mut [u8]) {
+    let next = u64::from_le_bytes(nonce[..8].try_into().unwrap()).wrapping_add(1);
+    nonce[..8].copy_from_slice(&next.to_le_bytes());
+}
+
 /// Step a network search. For a completed Link job, `stamp` holds the ephemeral
-/// X25519 private key. Keep it confidential and wipe it after use.
+/// X25519 private key. Keep it confidential and wipe it after use. `ErrInternal`
+/// means a hardware hash disagreed with software; destroy the job.
 /// # Safety
 /// Exclusive live `job`, valid `out`, and a CSPRNG callback that fills its buffer.
 #[unsafe(no_mangle)]
@@ -126,7 +296,7 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_step(
     out: *mut RsHandheldStampProgress,
 ) -> RsHandheldStatus {
     guard(|| {
-        if job.is_null() || out.is_null() || attempts > 1024 {
+        if job.is_null() || out.is_null() || attempts > RS_HANDHELD_STAMP_STEP_MAX {
             return RsHandheldStatus::ErrInvalidArg;
         }
         let mut result = RsHandheldStampProgress::searching();
@@ -139,28 +309,56 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_step(
             NetworkSearch::Destination { search, nonce } => {
                 let progress = search.step(attempts, |candidate| {
                     *candidate = *nonce;
-                    let next = u64::from_le_bytes(nonce[..8].try_into().unwrap()).wrapping_add(1);
-                    nonce[..8].copy_from_slice(&next.to_le_bytes());
+                    next_nonce(nonce);
                 });
                 if let NetworkProgress::Complete { value_fp, stamp } = progress {
                     complete(value_fp, &stamp);
                 }
                 result.attempts = search.attempts();
             }
+            NetworkSearch::DestinationHardware {
+                message,
+                target,
+                cost_fp,
+                attempts: tried,
+                hash,
+                found,
+            } => {
+                for _ in 0..attempts {
+                    if found.is_some() {
+                        break;
+                    }
+                    let candidate = digest(*hash, message.as_slice());
+                    *tried += 1;
+                    if target.accepts(&candidate) {
+                        let (material, nonce) = message.split_at(90);
+                        if !stamp_valid_fp(nonce, *cost_fp, material).unwrap_or(false) {
+                            return RsHandheldStatus::ErrInternal;
+                        }
+                        *found = Some(stamp_value_fp(material, nonce));
+                        break;
+                    }
+                    next_nonce(&mut message[90..]);
+                }
+                if let Some(value_fp) = *found {
+                    complete(value_fp, &message[90..]);
+                }
+                result.attempts = *tried;
+            }
             NetworkSearch::Link(search) => {
                 let Some(fill) = fill else {
                     return RsHandheldStatus::ErrInvalidArg;
                 };
-                let progress = search.step(attempts, |candidate| unsafe {
+                let mut fill = |candidate: &mut [u8; 32]| unsafe {
                     fill(candidate.as_mut_ptr(), candidate.len());
-                });
-                if let NetworkProgress::Complete { value_fp, .. } = progress {
-                    complete(
-                        value_fp,
-                        search.x25519_private_key().expect("completed search"),
-                    );
+                };
+                if search.step(attempts, &mut fill).is_none() {
+                    return RsHandheldStatus::ErrInternal;
                 }
-                result.attempts = search.attempts();
+                if let Some((key, value_fp)) = &search.found {
+                    complete(*value_fp, key);
+                }
+                result.attempts = search.attempts;
             }
         }
         unsafe { *out = result };
@@ -193,7 +391,7 @@ pub unsafe extern "C" fn rs_handheld_stamp_create(
     material: *const [u8; 32],
     cost_fp: u16,
     seed: *const [u8; 32],
-    hash: Option<RsHandheldSha256Block>,
+    hash: Option<RsHandheldSha256>,
     out: *mut *mut RsHandheldStamp,
 ) -> RsHandheldStatus {
     guard(|| {
@@ -279,10 +477,8 @@ impl MessageSearch {
         if !matches!(progress, Progress::Searching { .. }) {
             return Some(*progress);
         }
-        let mut digest = [0u8; 32];
         for _ in 0..budget {
-            // SAFETY: the firmware hash reads 64 bytes and writes 32.
-            unsafe { hash(block.as_ptr(), digest.as_mut_ptr()) };
+            let digest = digest(*hash, block);
             *attempts += 1;
             if target.accepts(&digest) {
                 let material: [u8; 32] = block[..32].try_into().unwrap();
@@ -385,7 +581,7 @@ pub unsafe extern "C" fn rs_handheld_stamp_destroy(job: *mut RsHandheldStamp) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
+    use sha2::Digest;
 
     fn progress() -> RsHandheldStampProgress {
         RsHandheldStampProgress {
@@ -394,12 +590,12 @@ mod tests {
         }
     }
 
-    unsafe extern "C" fn software_block(block: *const u8, digest: *mut u8) {
-        let hash = Sha256::digest(unsafe { core::slice::from_raw_parts(block, 64) });
+    unsafe extern "C" fn software_block(data: *const u8, length: usize, digest: *mut u8) {
+        let hash = Sha256::digest(unsafe { core::slice::from_raw_parts(data, length) });
         unsafe { core::ptr::copy_nonoverlapping(hash.as_ptr(), digest, 32) };
     }
 
-    unsafe extern "C" fn broken_block(_: *const u8, digest: *mut u8) {
+    unsafe extern "C" fn broken_block(_: *const u8, _: usize, digest: *mut u8) {
         unsafe { core::ptr::write_bytes(digest, 0, 32) };
     }
 
@@ -466,7 +662,7 @@ mod tests {
     fn ffi_search_slices_match_the_lite_owner() {
         let mut trusted = StampSearch::new([3; 32], 8.5, [4; 32], u64::MAX).unwrap();
         let expected = trusted.step(1 << 20);
-        for hash in [None, Some(software_block as RsHandheldSha256Block)] {
+        for hash in [None, Some(software_block as RsHandheldSha256)] {
             for slice in [16, 4096] {
                 let mut job = core::ptr::null_mut();
                 assert_eq!(
@@ -504,5 +700,120 @@ mod tests {
             );
             rs_handheld_stamp_destroy(job);
         }
+    }
+
+    unsafe extern "C" fn counter_fill(out: *mut u8, length: usize) {
+        static NEXT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(1);
+        let byte = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        unsafe { core::ptr::write_bytes(out, byte, length) };
+    }
+
+    fn network(
+        kind: u8,
+        material: &[u8; 90],
+        cost_fp: u16,
+        seed: &[u8; 32],
+        hash: Option<RsHandheldSha256>,
+    ) -> RsHandheldStampProgress {
+        let mut job = core::ptr::null_mut();
+        let mut out = progress();
+        unsafe {
+            assert_eq!(
+                rs_handheld_network_stamp_create(kind, material, cost_fp, seed, hash, &mut job),
+                RsHandheldStatus::Ok
+            );
+            for _ in 0..100_000 {
+                assert_eq!(
+                    rs_handheld_network_stamp_step(job, 64, Some(counter_fill), &mut out),
+                    RsHandheldStatus::Ok
+                );
+                if out.state == 2 {
+                    break;
+                }
+            }
+            rs_handheld_network_stamp_destroy(job);
+        }
+        assert_eq!(out.state, 2);
+        out
+    }
+
+    #[test]
+    fn hardware_destination_search_walks_the_lite_nonces() {
+        let material = [0x5a; 90];
+        let software = network(0, &material, 10 * 256, &[9; 32], None);
+        let hardware = network(0, &material, 10 * 256, &[9; 32], Some(software_block));
+        assert_eq!(
+            (software.stamp, software.attempts, software.value_fp),
+            (hardware.stamp, hardware.attempts, hardware.value_fp)
+        );
+        assert!(stamp_valid_fp(&hardware.stamp[..14], 10 * 256, &material).unwrap());
+    }
+
+    #[test]
+    fn stepped_link_keys_are_clamped_x25519_keys_that_meet_the_cost() {
+        let destination = [0x33u8; 16];
+        let ed_seed = [0x44u8; 32];
+        let mut material = [0u8; 90];
+        material[..16].copy_from_slice(&destination);
+        for hash in [None, Some(software_block as RsHandheldSha256)] {
+            let mut job = core::ptr::null_mut();
+            let mut out = progress();
+            unsafe {
+                assert_eq!(
+                    rs_handheld_network_stamp_create(
+                        1,
+                        &material,
+                        8 * 256,
+                        &ed_seed,
+                        hash,
+                        &mut job
+                    ),
+                    RsHandheldStatus::Ok
+                );
+                while out.state != 2 {
+                    assert_eq!(
+                        rs_handheld_network_stamp_step(job, 64, Some(counter_fill), &mut out),
+                        RsHandheldStatus::Ok
+                    );
+                }
+                rs_handheld_network_stamp_destroy(job);
+            }
+            let key = out.stamp;
+            assert_eq!((key[0] & 7, key[31] & 0xc0), (0, 0x40));
+            // The request built from the key passes the Lite responder check.
+            let mut request = [0u8; RS_HANDHELD_LINK_REQUEST_LEN];
+            let mut length = 0;
+            unsafe {
+                rs_handheld_rns_link_request_build(
+                    &key,
+                    &ed_seed,
+                    1,
+                    500,
+                    request.as_mut_ptr(),
+                    request.len(),
+                    &mut length,
+                )
+            };
+            assert!(rns_link::link_request_stamp_valid(
+                &destination,
+                &request[..length],
+                8 * 256
+            ));
+            assert_eq!(
+                Some(u32::from(out.value_fp)),
+                rns_link::link_request_stamp_value_fp(&destination, &request[..length])
+            );
+        }
+    }
+
+    #[test]
+    fn clamped_key_steps_stop_before_leaving_the_clamped_range() {
+        let mut key = [0u8; 32];
+        key[31] = 0x40;
+        assert_eq!(advance_clamped(&key, 1).unwrap()[0], 8);
+        let mut top = [0xffu8; 32];
+        top[0] = 0xf8;
+        top[31] = 0x7f;
+        assert!(advance_clamped(&top, 1).is_none());
     }
 }

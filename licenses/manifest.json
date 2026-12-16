@@ -46,7 +46,7 @@
       "M5Unified@0.2.13",
       "XPowersLib@0.3.3"
     ],
-    "cargo_lock_sha256": "b8ddb0237e34d9fab056bef51a8f0dc62a936e6d416846ff279827c801decc02",
+    "cargo_lock_sha256": "5cb2de4011fdba061913af2abefc2164f441bb11e586bc727f157d0c6cd3a4ac",
     "rust_toolchain": "rustc 1.95.0-nightly (95e5bda86 2026-04-15) (1.95.0.0)",
     "lite_commits": {
       "rsReticulumLite": "18c0c6b57d331ccdebdd2c2cdd4fec53b8c1e645",

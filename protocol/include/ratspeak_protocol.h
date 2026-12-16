@@ -77,8 +77,8 @@ typedef struct rs_handheld_stamp_progress {
     uint16_t value_fp; /* stamp value, 8.8 fixed point (256 per unit), saturated at 0xFFFF */
     uint8_t state; /* 1 searching, 2 complete, 3 exhausted, 4 cancelled */
 } rs_handheld_stamp_progress_t;
-/* SHA-256 of one 64-byte block (material || nonce) on a hardware engine. */
-typedef void (*rs_handheld_sha256_block_fn)(const uint8_t *block, uint8_t *digest);
+/* SHA-256 of a short message on a hardware engine; every stamp it finds is re-checked in software. */
+typedef void (*rs_handheld_sha256_fn)(const uint8_t *data, size_t length, uint8_t *digest);
 /* Search over material (message or transient ID). Fresh CSPRNG seed. cost_fp is 8.8 fixed point
  * (256 per unit), at most RS_HANDHELD_STAMP_COST_MAX_FP. A non-null hash runs each candidate
  * through it; a found stamp is still checked in software. The caller bounds elapsed time.
@@ -86,7 +86,7 @@ typedef void (*rs_handheld_sha256_block_fn)(const uint8_t *block, uint8_t *diges
 #define RS_HANDHELD_STAMP_COST_MAX_FP 25600u /* 100.0, the most upstream generates */
 #define RS_HANDHELD_STAMP_STEP_MAX 16384u
 rs_handheld_status_t rs_handheld_stamp_create(const uint8_t material[32], uint16_t cost_fp,
-    const uint8_t seed[32], rs_handheld_sha256_block_fn hash, rs_handheld_stamp_t **out);
+    const uint8_t seed[32], rs_handheld_sha256_fn hash, rs_handheld_stamp_t **out);
 /* At most RS_HANDHELD_STAMP_STEP_MAX nonces; zero inspects progress. ERR_INTERNAL: the
  * hardware hash disagreed with software; destroy the job. */
 rs_handheld_status_t rs_handheld_stamp_step(rs_handheld_stamp_t *job, uint32_t attempts,
@@ -96,9 +96,13 @@ void rs_handheld_stamp_destroy(rs_handheld_stamp_t *job); /* null is a no-op */
 
 typedef struct RsHandheldNetworkStamp rs_handheld_network_stamp_t;
 /* Kind 0 is a destination stamp, kind 1 an initiator Link key. The Link result
- * is a private key and must be wiped after use. Both job types are exclusive. */
+ * is a private key and must be wiped after use. Both job types are exclusive. A non-null hash
+ * runs every candidate through it. Link keys are stepped in batches of RS_HANDHELD_LINK_BATCH;
+ * a step takes at most RS_HANDHELD_STAMP_STEP_MAX attempts. ERR_INTERNAL: the hardware hash
+ * disagreed with software; destroy the job. */
+#define RS_HANDHELD_LINK_BATCH 16u
 rs_handheld_status_t rs_handheld_network_stamp_create(uint8_t kind, const uint8_t material[90],
-    uint16_t cost_fp, const uint8_t seed[32], rs_handheld_network_stamp_t **out);
+    uint16_t cost_fp, const uint8_t seed[32], rs_handheld_sha256_fn hash, rs_handheld_network_stamp_t **out);
 rs_handheld_status_t rs_handheld_network_stamp_step(rs_handheld_network_stamp_t *job,
     uint32_t attempts, void (*fill)(uint8_t *, size_t), rs_handheld_stamp_progress_t *out);
 void rs_handheld_network_stamp_destroy(rs_handheld_network_stamp_t *job);

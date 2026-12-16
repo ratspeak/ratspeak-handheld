@@ -97,7 +97,9 @@ public:
     Stamps stamps() const override;
     bool takeStampsProvided() override { const bool provided = _stampsProvided; _stampsProvided = false; return provided; }
 #if RATSPEAK_STAMP_BENCH
-    bool startStampBench(uint8_t rounds) override { return _stampBench.start(rounds, _clock.nowMs()); }
+    bool startStampBench(uint8_t rounds, const char* variants) override {
+        return _stampBench.start(rounds, variants, _clock.nowMs());
+    }
 #endif
     uint32_t announceFilterCount() const override;
     void configureVoice(const handheld::voice::Settings&) override;
