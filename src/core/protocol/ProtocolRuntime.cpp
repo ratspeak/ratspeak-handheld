@@ -740,7 +740,8 @@ size_t ProtocolRuntime::stampRequests(StampRequest* out, size_t capacity) {
     handheld::assertDeviceOwner();
     if (!_ctx || !_identityLoaded) return 0;
     size_t count = 0;
-    for (uint8_t endpoint = 0; endpoint < 2 && count < capacity; ++endpoint) {
+    // As stamps(): the voice stamp is asked for only while voice is on.
+    for (uint8_t endpoint = 0; endpoint < (_voiceEnabled ? 2 : 1) && count < capacity; ++endpoint) {
         StampRequest& request = out[count];
         if (rs_handheld_rns_destination_stamp_status(_ctx, endpoint, request.material, &request.target) !=
             RS_HANDHELD_PENDING) continue;
