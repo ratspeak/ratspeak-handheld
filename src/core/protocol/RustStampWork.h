@@ -149,10 +149,35 @@ public:
     }
     static bool hardwareSha() { return _hardwareSha.load(std::memory_order_relaxed); }
 #ifdef ARDUINO
+    // SHA-256 of a short message on the engine, from internal RAM (StampEngine.cpp); the caller
+    // holds the engine (esp_sha_acquire_hardware) around the search step.
+    static void engineHash(const uint8_t* data, size_t length, uint8_t* digest);
     // Engine timing without the search: CPU cycles per 64-byte-message hash as the search does
     // it, and per bare block (fill, start, wait). The caller must not hold the engine.
     static void engineCycles(uint32_t count, uint32_t& perHash, uint32_t& perBlock);
 #endif
+    // Path-request stamps are searched inline on the protocol owner's task: one call is a few
+    // milliseconds either way (one-block hashes on the engine; Lite's software is ~10x slower).
+    static constexpr uint32_t PathEngineAttempts = 2048, PathSoftwareAttempts = 256;
+    // One step of the queued path-request stamp, on the SHA engine while it is trusted. The
+    // engine is taken only while a stamp is waiting.
+    static rs_handheld_status_t stepPathStamp(rs_handheld_rns_t* ctx, uint64_t now) {
+        uint8_t seed[14]; RustEntropy::fill(seed, sizeof seed);
+#ifdef ARDUINO
+        if (hardwareSha()) {
+            auto status = rs_handheld_rns_step_path_stamp(ctx, now, seed, nullptr, 0);
+            if (status != RS_HANDHELD_PENDING) return status;
+            esp_sha_acquire_hardware();
+            status = rs_handheld_rns_step_path_stamp(ctx, now, seed, engineHash, PathEngineAttempts);
+            esp_sha_release_hardware();
+            if (status != RS_HANDHELD_ERR_CRYPTO) return status;
+            Serial.println("[STAMP] SHA engine result refused; using software");
+            setHardwareSha(false);
+            return RS_HANDHELD_PENDING;
+        }
+#endif
+        return rs_handheld_rns_step_path_stamp(ctx, now, seed, nullptr, PathSoftwareAttempts);
+    }
     // Lowest free stack seen on a stamp worker while stepping each kind of job (bytes).
     static uint32_t stackFree(Kind kind) { return _stackFree[uint8_t(kind)].load(std::memory_order_relaxed); }
     static void setHardwareSha(bool on) { _hardwareSha.store(on, std::memory_order_relaxed); }
@@ -162,12 +187,8 @@ private:
         volatile uint8_t* p = bytes;
         while (count--) *p++ = 0;
     }
-    // SHA-256 of a short message from internal RAM (StampEngine.cpp): in software, and on the
-    // engine, which the caller holds for the slice.
+    // SHA-256 of a short message from internal RAM (StampEngine.cpp), in software.
     static void internalHash(const uint8_t* data, size_t length, uint8_t* digest);
-#ifdef ARDUINO
-    static void engineHash(const uint8_t* data, size_t length, uint8_t* digest);
-#endif
     struct Job {
         std::atomic<unsigned> refs{1};
         std::atomic<bool> cancelled{false};

@@ -17627,8 +17627,8 @@ Licensed under the MIT license.
 The same license text is reproduced above under Arduino: Adafruit ST7735 and ST7789 Library / MIT permission and disclaimer.
 
 ========================================================================
-rsLXMFLite 78123cdb878060379e740d5d1ee88011dec281f3
-https://github.com/ratspeak/rsLXMFLite/tree/78123cdb878060379e740d5d1ee88011dec281f3
+rsLXMFLite 909d6e7d400040d83268f3ba1fbeca5ada26102e
+https://github.com/ratspeak/rsLXMFLite/tree/909d6e7d400040d83268f3ba1fbeca5ada26102e
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 
@@ -18333,8 +18333,8 @@ fn main() -> std::io::Result<()> {
 
 
 ========================================================================
-rsReticulumLite 18c0c6b57d331ccdebdd2c2cdd4fec53b8c1e645
-https://github.com/ratspeak/rsReticulumLite/tree/18c0c6b57d331ccdebdd2c2cdd4fec53b8c1e645
+rsReticulumLite 28764f8a24841582c12cbcb2dc262f30e27e33f8
+https://github.com/ratspeak/rsReticulumLite/tree/28764f8a24841582c12cbcb2dc262f30e27e33f8
 Boards: tdeck, tpager, cardputer, m9
 Modes: standalone
 

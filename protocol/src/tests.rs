@@ -2148,7 +2148,7 @@ fn path_request_outcomes_map_to_firmware_statuses() {
     assert_eq!(held, RsHandheldStatus::Pending);
     assert_eq!(unsafe { (*ctx).node.unwrap().as_ref() }.outbound_len(), 0);
     assert_eq!(
-        unsafe { rs_handheld_rns_step_path_stamp(ctx, 2001, &[0x20; 14]) },
+        unsafe { rs_handheld_rns_step_path_stamp(ctx, 2001, &[0x20; 14], None, 256) },
         RsHandheldStatus::Ok
     );
     assert_eq!(
@@ -2175,6 +2175,81 @@ fn path_request_outcomes_map_to_firmware_statuses() {
         &extension[2..],
         1 << 8
     ));
+    unsafe { rs_handheld_rns_shutdown(ctx) };
+}
+
+#[test]
+fn engine_hashed_path_request_stamps_fall_back_to_software_on_a_mismatch() {
+    unsafe extern "C" fn sha256(data: *const u8, length: usize, digest: *mut u8) {
+        use sha2::Digest;
+        let hash = sha2::Sha256::digest(unsafe { core::slice::from_raw_parts(data, length) });
+        unsafe { core::ptr::copy_nonoverlapping(hash.as_ptr(), digest, 32) };
+    }
+    unsafe extern "C" fn every_hit(_: *const u8, _: usize, digest: *mut u8) {
+        unsafe { core::ptr::write_bytes(digest, 0, 32) };
+    }
+    let ctx = loaded_ctx();
+    let _node = open_transport_into(ctx, 0);
+    let node = unsafe { (*ctx).node.unwrap().as_mut() };
+    let mut policy = node.stamp_policy();
+    policy.stamp_prs = true;
+    policy.pr_value_fp = 10 << 8;
+    node.set_stamp_policy(policy);
+    let mut out = [0u8; 600];
+    let (mut len, mut iface, mut reason) = (0usize, 0u8, -1);
+    for (round, hash) in [(0u8, sha256 as RsHandheldSha256), (1, every_hit)] {
+        let (dest, tag) = ([0x30 + round; 16], [0x40 + round; 16]);
+        assert_eq!(
+            unsafe { rs_handheld_rns_request_path(ctx, &dest, &tag, 1, 1000) },
+            RsHandheldStatus::Pending
+        );
+        assert_eq!(
+            unsafe { rs_handheld_rns_step_path_stamp(ctx, 1000, &[round; 14], Some(hash), 16385) },
+            RsHandheldStatus::ErrInvalidArg
+        );
+        let mut seed = [round; 14];
+        assert_eq!(
+            unsafe { rs_handheld_rns_step_path_stamp(ctx, 1000, &seed, Some(hash), 0) },
+            RsHandheldStatus::Pending
+        );
+        let mut status = RsHandheldStatus::Pending;
+        while status == RsHandheldStatus::Pending {
+            seed[13] = seed[13].wrapping_add(1);
+            status = unsafe { rs_handheld_rns_step_path_stamp(ctx, 1001, &seed, Some(hash), 4096) };
+        }
+        if round == 1 {
+            // A hash claiming every candidate is caught; software finishes the same request.
+            assert_eq!(status, RsHandheldStatus::ErrCrypto);
+            status = RsHandheldStatus::Pending;
+            while status == RsHandheldStatus::Pending {
+                seed[13] = seed[13].wrapping_add(1);
+                status = unsafe { rs_handheld_rns_step_path_stamp(ctx, 1002, &seed, None, 16384) };
+            }
+        }
+        assert_eq!(status, RsHandheldStatus::Ok);
+        assert_eq!(
+            unsafe {
+                take_test_outbound(
+                    ctx,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut len,
+                    &mut iface,
+                    &mut reason,
+                )
+            },
+            RsHandheldStatus::Ok
+        );
+        let view = PacketView::parse(&out[..len]).unwrap();
+        let extension = &view.payload[view.payload.len() - 16..];
+        assert_eq!(&extension[..2], &[0xc1, 0]);
+        assert!(rns_lite_core::transport::path_request_stamp_valid(
+            &dest,
+            &tag,
+            &extension[2..],
+            10 << 8
+        ));
+    }
     unsafe { rs_handheld_rns_shutdown(ctx) };
 }
 

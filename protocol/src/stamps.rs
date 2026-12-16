@@ -14,7 +14,7 @@ use zeroize::Zeroize;
 /// hardware hash engine. Every stamp it finds is re-checked in software.
 pub type RsHandheldSha256 = unsafe extern "C" fn(data: *const u8, length: usize, digest: *mut u8);
 
-fn digest(hash: RsHandheldSha256, message: &[u8]) -> [u8; 32] {
+pub(crate) fn digest(hash: RsHandheldSha256, message: &[u8]) -> [u8; 32] {
     let mut out = [0; 32];
     // SAFETY: the firmware hash reads `message` and writes 32 bytes.
     unsafe { hash(message.as_ptr(), message.len(), out.as_mut_ptr()) };
@@ -84,6 +84,14 @@ enum NetworkSearch {
         found: Option<u32>,
     },
     Link(Box<LinkKeySearch>),
+    /// The path-request stamper's search over `destination || tag`, on the hardware hash when
+    /// given; a hit is re-checked in software.
+    PathRequest {
+        search: NetworkStampSearch,
+        material: [u8; 32],
+        nonce: [u8; 14],
+        hash: Option<RsHandheldSha256>,
+    },
 }
 
 /// Link-request key search over `k, k + s, k + 2s, …` from a random clamped `k` with a secret
@@ -255,9 +263,10 @@ impl LinkKeySearch {
     }
 }
 
-/// Start a detached destination stamp (kind 0, 90 bytes of public material)
-/// or a Link key search (kind 1, 16-byte destination in the material buffer).
-/// The seed is an initial nonce for kind 0 and an Ed25519 private seed for kind 1.
+/// Start a detached destination stamp (kind 0, 90 bytes of public material), a Link key search
+/// (kind 1, 16-byte destination in the material buffer) or a path-request stamp (kind 2, the
+/// 32 bytes `destination || tag`). The seed is an initial nonce for kinds 0 and 2 and an
+/// Ed25519 private seed for kind 1.
 /// `hash`, when given, runs every candidate through the firmware's hardware hash.
 /// # Safety
 /// `material` and `seed` are readable for the declared sizes; `out` is writable.
@@ -271,7 +280,7 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_create(
     out: *mut *mut RsHandheldNetworkStamp,
 ) -> RsHandheldStatus {
     guard(|| {
-        if material.is_null() || seed.is_null() || out.is_null() || kind > 1 {
+        if material.is_null() || seed.is_null() || out.is_null() || kind > 2 {
             return RsHandheldStatus::ErrInvalidArg;
         }
         let material = unsafe { &*material };
@@ -300,6 +309,18 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_create(
                     attempts: 0,
                     hash,
                     found: None,
+                }
+            }
+            (2, hash) => {
+                let path: [u8; 32] = material[..32].try_into().unwrap();
+                let Ok(search) = NetworkStampSearch::new(&path, cost_fp, u64::MAX) else {
+                    return RsHandheldStatus::ErrUnsupported;
+                };
+                NetworkSearch::PathRequest {
+                    search,
+                    material: path,
+                    nonce: seed[..14].try_into().unwrap(),
+                    hash,
                 }
             }
             _ => {
@@ -390,6 +411,36 @@ pub unsafe extern "C" fn rs_handheld_network_stamp_step(
                     complete(value_fp, &message[90..]);
                 }
                 result.attempts = *tried;
+            }
+            NetworkSearch::PathRequest {
+                search,
+                material,
+                nonce,
+                hash,
+            } => {
+                let next = |candidate: &mut [u8; 14]| {
+                    *candidate = *nonce;
+                    next_nonce(nonce);
+                };
+                let progress = match hash {
+                    Some(hash) => {
+                        let mut message = [0; 46];
+                        message[..32].copy_from_slice(material);
+                        let progress = search.step_digest(attempts, next, |candidate| {
+                            message[32..].copy_from_slice(candidate);
+                            digest(*hash, &message)
+                        });
+                        let Ok(progress) = progress else {
+                            return RsHandheldStatus::ErrInternal;
+                        };
+                        progress
+                    }
+                    None => search.step(attempts, next),
+                };
+                if let NetworkProgress::Complete { value_fp, stamp } = progress {
+                    complete(value_fp, &stamp);
+                }
+                result.attempts = search.attempts();
             }
             NetworkSearch::Link(search) => {
                 let Some(fill) = fill else {
@@ -793,6 +844,39 @@ mod tests {
             (hardware.stamp, hardware.attempts, hardware.value_fp)
         );
         assert!(stamp_valid_fp(&hardware.stamp[..14], 10 * 256, &material).unwrap());
+    }
+
+    #[test]
+    fn path_request_search_walks_the_same_nonces_on_either_hash() {
+        let mut material = [0u8; 90];
+        material[..32].copy_from_slice(&[0x6c; 32]);
+        let software = network(2, &material, 10 * 256, &[3; 32], None);
+        let hardware = network(2, &material, 10 * 256, &[3; 32], Some(software_block));
+        assert_eq!(
+            (software.stamp, software.attempts, software.value_fp),
+            (hardware.stamp, hardware.attempts, hardware.value_fp)
+        );
+        assert!(stamp_valid_fp(&hardware.stamp[..14], 10 * 256, &material[..32]).unwrap());
+        let mut job = core::ptr::null_mut();
+        let mut out = progress();
+        unsafe {
+            assert_eq!(
+                rs_handheld_network_stamp_create(
+                    2,
+                    &material,
+                    10 * 256,
+                    &[3; 32],
+                    Some(broken_block),
+                    &mut job
+                ),
+                RsHandheldStatus::Ok
+            );
+            assert_eq!(
+                rs_handheld_network_stamp_step(job, 1, None, &mut out),
+                RsHandheldStatus::ErrInternal
+            );
+            rs_handheld_network_stamp_destroy(job);
+        }
     }
 
     #[test]

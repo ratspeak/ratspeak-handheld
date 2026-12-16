@@ -1500,8 +1500,11 @@ pub unsafe extern "C" fn rs_handheld_rns_enable_stamps(
     })
 }
 
-/// Advance the queued path request by one bounded batch. The random starting
-/// nonce is used only for public proof of work and is never used as a key.
+/// Advance the queued path request by at most `attempts` candidates; `Pending` while a stamp is
+/// still searched for. The random starting nonce is used only for public proof of work and is
+/// never used as a key. `hash`, when given, hashes each candidate on the firmware's hardware
+/// engine; `ErrCrypto` means it disagreed with software on a hit, and the request carries on in
+/// software at the next call without it.
 /// # Safety
 /// `ctx` is live and owned by the caller, `seed` reads 14 fresh random bytes.
 #[unsafe(no_mangle)]
@@ -1509,9 +1512,11 @@ pub unsafe extern "C" fn rs_handheld_rns_step_path_stamp(
     ctx: *mut RsHandheldRns,
     now_ms: u64,
     seed: *const [u8; 14],
+    hash: Option<RsHandheldSha256>,
+    attempts: u32,
 ) -> RsHandheldStatus {
     guard(|| {
-        if ctx.is_null() || seed.is_null() {
+        if ctx.is_null() || seed.is_null() || attempts > RS_HANDHELD_STAMP_STEP_MAX {
             return RsHandheldStatus::ErrInvalidArg;
         }
         let Some(mut node) = (unsafe { &mut *ctx }).node else {
@@ -1523,16 +1528,25 @@ pub unsafe extern "C" fn rs_handheld_rns_step_path_stamp(
         }
         let mut nonce = unsafe { *seed };
         let mut counter = u64::from_le_bytes(nonce[..8].try_into().unwrap());
-        match node.step_path_request_stamp(now_ms, 256, |candidate| {
+        let fill = |candidate: &mut [u8; 14]| {
             nonce[..8].copy_from_slice(&counter.to_le_bytes());
             *candidate = nonce;
             counter = counter.wrapping_add(1);
-        }) {
+        };
+        let step = match hash {
+            Some(hash) => node.step_path_request_stamp_hashed(now_ms, attempts, fill, |message| {
+                digest(hash, message)
+            }),
+            None => node.step_path_request_stamp(now_ms, attempts, fill),
+        };
+        match step {
             Ok(rns_lite_core::pr_stamper::StamperStep::TimedOut { .. }) => {
                 RsHandheldStatus::ErrRetry
             }
+            Ok(_) if node.path_request_stamp_pending() => RsHandheldStatus::Pending,
             Ok(_) => RsHandheldStatus::Ok,
             Err(TransportError::Backpressure) => RsHandheldStatus::ErrCapacity,
+            Err(TransportError::StampHashMismatch) => RsHandheldStatus::ErrCrypto,
             Err(_) => RsHandheldStatus::ErrInternal,
         }
     })

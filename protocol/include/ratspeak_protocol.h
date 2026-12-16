@@ -95,8 +95,8 @@ rs_handheld_status_t rs_handheld_stamp_cancel(rs_handheld_stamp_t *job);
 void rs_handheld_stamp_destroy(rs_handheld_stamp_t *job); /* null is a no-op */
 
 typedef struct RsHandheldNetworkStamp rs_handheld_network_stamp_t;
-/* Kind 0 is a destination stamp, kind 1 an initiator Link key. The Link result
- * is a private key and must be wiped after use. Both job types are exclusive. A non-null hash
+/* Kind 0 is a destination stamp, kind 1 an initiator Link key, kind 2 a path-request stamp over
+ * the 32 bytes destination || tag. The Link result is a private key and must be wiped after use. Both job types are exclusive. A non-null hash
  * runs every candidate through it. Link keys are stepped in batches of RS_HANDHELD_LINK_BATCH;
  * a step takes at most RS_HANDHELD_STAMP_STEP_MAX attempts. ERR_INTERNAL: the hardware hash
  * disagreed with software; destroy the job. */
@@ -556,8 +556,14 @@ rs_handheld_status_t rs_handheld_rns_outbound_lifetime_is_live(const rs_handheld
  * periodically with a monotonic millisecond clock. RS_HANDHELD_ERR_NOT_READY if no node is open. */
 rs_handheld_status_t rs_handheld_rns_tick(rs_handheld_rns_t *ctx, uint64_t now_ms);
 rs_handheld_status_t rs_handheld_rns_enable_stamps(rs_handheld_rns_t *ctx);
+/* Advance the queued path-request stamp by at most `attempts` (<= RS_HANDHELD_STAMP_STEP_MAX)
+ * candidates; zero only reports. RS_HANDHELD_PENDING while a stamp is still searched for. A
+ * non-null hash runs each candidate through it; RS_HANDHELD_ERR_CRYPTO: it disagreed with
+ * software on a hit, and the request carries on at the next call without it.
+ * RS_HANDHELD_ERR_RETRY: the stamp timed out and the request is dropped. */
 rs_handheld_status_t rs_handheld_rns_step_path_stamp(rs_handheld_rns_t *ctx, uint64_t now_ms,
-                                                   const uint8_t seed[14]);
+                                                   const uint8_t seed[14], rs_handheld_sha256_fn hash,
+                                                   uint32_t attempts);
 rs_handheld_status_t rs_handheld_rns_link_cost(const rs_handheld_rns_t *ctx,
                                             const uint8_t destination[16], uint64_t now_ms,
                                             uint16_t *out_cost_fp);

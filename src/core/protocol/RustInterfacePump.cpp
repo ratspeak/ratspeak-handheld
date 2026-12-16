@@ -1,6 +1,7 @@
 
 #include "protocol/RustInterfacePump.h"
 #include "protocol/RustEntropy.h"
+#include "protocol/RustStampWork.h"
 #include "transport/LoRaInterface.h"
 #include "transport/RnsAutoInterface.h"
 #include "transport/TCPClientInterface.h"
@@ -209,8 +210,7 @@ void RustInterfacePump::loop() {
     pollTcpSynthesis();
     const auto now = _clock->nowMs();
     rs_handheld_rns_tick(_ctx, now);
-    uint8_t seed[14]; RustEntropy::fill(seed, sizeof seed);
-    const auto stamp = rs_handheld_rns_step_path_stamp(_ctx, now, seed);
+    const auto stamp = RustStampWork::stepPathStamp(_ctx, now);
     if (stamp == RS_HANDHELD_ERR_RETRY) Serial.println("[STAMP] path request timed out");
     drainOutbound();
 }

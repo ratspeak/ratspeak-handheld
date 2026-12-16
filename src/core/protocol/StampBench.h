@@ -15,11 +15,13 @@
 //   l  the same hashed with the Lite crates' software SHA-256
 //   e  SHA engine cycles alone: per 64-byte-message hash as the search does it, and per bare
 //      block, without the search around it (runs inline for about a second)
+//   p  path-request stamp at 15.8 stepped inline on this task as the transport steps it: on the
+//      engine, then in the Lite crates' software; stack_free is this task's headroom
 class StampBench {
 public:
-    static constexpr uint16_t InboxCostFp = 5760, LinkCostFp = 3200;
-    static constexpr const char* AllVariants = "sihdkle";
-    // `variants` is a subset of "sihdkle" in any order; empty selects all.
+    static constexpr uint16_t InboxCostFp = 5760, LinkCostFp = 3200, PathCostFp = 4045;
+    static constexpr const char* AllVariants = "sihdklep";
+    // `variants` is a subset of "sihdklep" in any order; empty selects all.
     bool start(uint8_t rounds, const char* variants, uint64_t now) {
         if (busy() || !rounds) return false;
         _count = 0;
@@ -35,6 +37,7 @@ public:
     bool busy() const { return _active; }
     void poll(uint64_t now) {
         if (!_active) return;
+        if (_path) { stepPath(now); return; }
         _work.poll(now);
         _other.poll(now);
         const bool dual = variant() == 'd';
@@ -61,6 +64,37 @@ public:
         if (advance()) next(now);
     }
 private:
+    bool startPath(uint64_t now, bool engine) {
+        uint8_t material[90] = {}, seed[32];
+        RustEntropy::fill(material, 32); RustEntropy::fill(seed, sizeof seed);
+        _pathEngine = engine; _pathMaxUs = 0; _startedMs = now;
+        return rs_handheld_network_stamp_create(2, material, PathCostFp, seed,
+                                                engine ? RustStampWork::engineHash : nullptr, &_path) == RS_HANDHELD_OK;
+    }
+    void stepPath(uint64_t now) {
+        rs_handheld_stamp_progress_t progress{};
+        const uint32_t began = micros();
+        if (_pathEngine) esp_sha_acquire_hardware();
+        const auto status = rs_handheld_network_stamp_step(
+            _path, _pathEngine ? RustStampWork::PathEngineAttempts : RustStampWork::PathSoftwareAttempts, nullptr,
+            &progress);
+        if (_pathEngine) esp_sha_release_hardware();
+        const uint32_t took = micros() - began;
+        if (took > _pathMaxUs) _pathMaxUs = took;
+        const bool done = status == RS_HANDHELD_OK && progress.state == 2;
+        if (status == RS_HANDHELD_OK && !done && now - _startedMs < PathGiveUpMs) return;
+        const uint64_t elapsed = now - _startedMs ? now - _startedMs : 1;
+        Serial.printf("[STAMP-BENCH] {\"round\":%u,\"variant\":\"p\",\"kind\":\"path\",\"cost\":15.80,\"sha\":\"%s\","
+                      "\"result\":\"%s\",\"attempts\":%llu,\"elapsed_ms\":%llu,\"rate\":%llu,\"step_us\":%lu,"
+                      "\"stack_free\":%lu}\n",
+                      unsigned(_round + 1), _pathEngine ? "hw" : "sw", done ? "complete" : "failed",
+                      (unsigned long long)progress.attempts, (unsigned long long)elapsed,
+                      (unsigned long long)(progress.attempts * 1000 / elapsed), (unsigned long)_pathMaxUs,
+                      (unsigned long)uxTaskGetStackHighWaterMark(nullptr));
+        rs_handheld_network_stamp_destroy(_path); _path = nullptr;
+        if (_pathEngine && startPath(now, false)) return;
+        if (advance()) next(now);
+    }
     struct StackText { char text[12]; };
     // Lowest free stamp-worker stack for a kind; null when that kind has not run since boot.
     static StackText stackFree(RustStampWork::Kind kind) {
@@ -113,6 +147,7 @@ private:
             RustEntropy::fill(seed, sizeof seed);
             started = _work.startLink(material, seed, LinkCostFp, now, variant() == 'k' ? Hash::Engine : Hash::Lite);
             break;
+        case 'p': started = startPath(now, true); break;
         }
         _active = started;
         _startedMs = now;
@@ -122,9 +157,14 @@ private:
         }
         return started;
     }
+    // A search past the path-request timeout still finishes, to time the tail; this bounds it.
+    static constexpr uint64_t PathGiveUpMs = 120000;
     RustStampWork _work, _other;
+    rs_handheld_network_stamp_t* _path = nullptr;
+    uint32_t _pathMaxUs = 0;
+    bool _pathEngine = false;
     uint64_t _startedMs = 0;
-    char _order[7] = {};
+    char _order[8] = {};
     uint8_t _count = 0, _index = 0, _round = 0, _rounds = 0;
     bool _active = false;
 };
