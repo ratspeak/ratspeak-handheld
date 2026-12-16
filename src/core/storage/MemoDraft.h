@@ -7,7 +7,7 @@ namespace handheld::storage::memo {
 constexpr uint8_t Mode = 0x03;
 constexpr size_t FrameBytes = 4, FrameMs = 40;
 constexpr size_t RecordBytes = 1500, PlaybackBytes = 3000, ChunkBytes = 256;
-// One append carries everything recorded so far, so a clip is saved in one rewrite after Stop.
+// One append or seal carries everything recorded so far, so a clip is saved in one write after Stop.
 constexpr size_t AppendBytes = RecordBytes;
 
 enum class State : uint8_t { Empty, Recording, Ready, Promoting, Sent };
@@ -34,6 +34,7 @@ inline bool operation(Operation op) {
 // a newer capture session.
 // Append/Seal/Cancel: revision must match the working snapshot. Append's offset
 // is the exact number of bytes already committed, making retries idempotent.
+// Seal may carry final bytes at that offset; they are saved with the seal in one write.
 // Read returns saved audio at offset, never an incomplete working recording.
 // Promote freezes timestamp/policy on its first successful durable reservation;
 // retries ignore later changes to those parameters and reuse its outbox counter.

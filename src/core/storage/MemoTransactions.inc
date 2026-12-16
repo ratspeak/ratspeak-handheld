@@ -218,7 +218,7 @@ void MessageTransactions::memoTransaction(const Request& request, uint8_t* bytes
     capacity = std::min(capacity, size_t(request.readCapacity));
     if (capacity < sizeof(memo::Snapshot) || request.key.incoming || request.key.counter ||
         length > memo::AppendBytes || length % memo::FrameBytes ||
-        (length && request.operation != Operation::MemoAppend) ||
+        (length && request.operation != Operation::MemoAppend && request.operation != Operation::MemoSeal) ||
         (request.operation == Operation::MemoAppend && !length) || !std::isfinite(request.timestamp) ||
         request.deliveryPolicy > messaging::DeliveryPolicy::Always) { result.error = Error::InvalidRecord; return; }
     auto store = medium(0);
@@ -338,9 +338,13 @@ void MessageTransactions::memoTransaction(const Request& request, uint8_t* bytes
             work = next; publish(); return;
         }
         if (op == Operation::MemoSeal) {
-            if (!work.length()) { result.error = Error::InvalidRecord; return; }
-            next.bytes[60] = uint8_t(State::Ready); next.put(8, 0);
-            if (!write(savedPath, next, workFile, work)) return;
+            // A seal may carry the recording's last bytes: one write of the saved copy.
+            const size_t at = request.peerGeneration;
+            if ((length && (at != work.length() || length > memo::RecordBytes - at)) || !(work.length() + length)) {
+                result.error = Error::InvalidRecord; return;
+            }
+            next.bytes[60] = uint8_t(State::Ready); next.put(8, 0); next.put(56, work.length() + length);
+            if (!write(savedPath, next, workFile, work, bytes, length)) return;
             saved = next; workFile = {}; memoRemoveWork(store, workPath); publish(); return;
         }
         // Persist cancellation, rather than deleting the only record of the
