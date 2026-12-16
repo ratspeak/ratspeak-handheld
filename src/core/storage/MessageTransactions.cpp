@@ -145,6 +145,7 @@ Error MessageTransactions::openDirectory(unsigned which, const char* path, bool 
 
 bool MessageTransactions::nextRecord(Cursor& cursor, RecordKey& key) {
     if (cursor.error != Error::None) return false;
+    StorageLease::yieldToOwner();
     for (; cursor.medium < (cursor.flashOnly ? 1 : 2);) {
         auto store = medium(cursor.medium);
         if (!cursor.opened) {
@@ -215,6 +216,7 @@ bool MessageTransactions::nextRecord(Cursor& cursor, RecordKey& key) {
 bool MessageTransactions::nextPeer(Cursor& cursor, char output[33]) {
     output[0] = 0;
     if (cursor.error != Error::None) return false;
+    StorageLease::yieldToOwner();
     while (cursor.medium < (cursor.flashOnly ? 1 : 2)) {
         if (!cursor.opened) {
             cursor.error = openDirectory(cursor.medium, cursor.medium == 0 ? PATH_MESSAGES : SD_PATH_MESSAGES,
@@ -959,38 +961,68 @@ void MessageTransactions::history(const Request& request, uint8_t* bytes, size_t
     result.outcome = Outcome::Committed;
 }
 
+// Records loaded per call; message saves queue behind one call, not the whole pass.
+constexpr unsigned PendingLoads = 2;
+
+// Outbox recovery as a cursor scan in (peer, counter) order, a few record loads per call.
+// result.key is the position; `more` without a record means "call again from there". Records
+// saved behind the cursor during a pass are not seen: the engine reruns the pass when a message
+// is saved (RustLxmfEngine::storedMessage).
 void MessageTransactions::pending(const Request& request, uint8_t* bytes, size_t capacity, Result& result) {
     capacity = std::min(capacity, size_t(request.readCapacity));
     if (capacity < sizeof(StoredRecordHeader)) { result.error = Error::InvalidRecord; return; }
     if (request.key.incoming) { result.error = Error::InvalidRecord; return; }
-    const auto less = [](const RecordKey& a, const RecordKey& b) {
-        return a.counter < b.counter || (a.counter == b.counter && memcmp(a.peer, b.peer, 16) < 0);
+    MessageDocument document; result.key = {};
+    char peerHex[33]; Error scanError = Error::None;
+    bool resume = false; for (const auto byte : request.key.peer) resume |= byte != 0;
+    if (resume) encodeHex(request.key.peer, 16, peerHex);
+    else if (!nextPeer("", peerHex, scanError)) {
+        if (scanError != Error::None) result.error = scanError; else result.outcome = Outcome::Committed;
+        return;
+    }
+    uint32_t after = resume ? request.key.counter : 0;
+    unsigned loads = 0;
+    const auto resumeAt = [&](const uint8_t peer[16]) {
+        memcpy(result.key.peer, peer, 16); result.key.counter = after;
+        result.more = true; result.outcome = Outcome::Committed;
     };
-    MessageDocument document; StoredRecordHeader selected; bool found = false;
-    result.key = {};
-    char afterPeer[33] = {}, peerHex[33]; Error scanError = Error::None;
-    while (nextPeer(afterPeer, peerHex, scanError)) {
-        memcpy(afterPeer, peerHex, 33); uint8_t peer[16]; decodeHex(peerHex, 32, peer, 16);
+    while (true) {
+        uint8_t peer[16]; decodeHex(peerHex, 32, peer, 16);
+        // The next few outgoing counters after the position, from one directory listing.
+        uint32_t next[PendingLoads]; unsigned count = 0;
         Cursor cursor; beginRecords(cursor, peer, &document); RecordKey key;
         while (nextRecord(cursor, key)) {
-            if (key.incoming || (request.key.counter && !less(request.key, key))) continue;
-            StoredRecordHeader header; const auto error = load(key, document, header);
+            if (key.incoming || key.counter <= after) continue;
+            unsigned at = count;
+            while (at && next[at - 1] > key.counter) --at;
+            if (at && next[at - 1] == key.counter) continue;
+            if (at == PendingLoads) continue;
+            if (count < PendingLoads) ++count;
+            for (unsigned i = count - 1; i > at; --i) next[i] = next[i - 1];
+            next[at] = key.counter;
+        }
+        if (cursor.error != Error::None) { result.error = cursor.error; return; }
+        for (unsigned i = 0; i < count; ++i) {
+            if (loads == PendingLoads) { resumeAt(peer); return; }
+            ++loads; after = next[i]; StorageLease::yieldToOwner();
+            RecordKey candidate; memcpy(candidate.peer, peer, 16); candidate.counter = next[i];
+            StoredRecordHeader header; const auto error = load(candidate, document, header);
             if (error == Error::InvalidRecord) continue; // No readable copy can be resent.
             if (error != Error::None) { result.error = error; return; }
             // Revision 0 is imported history; legacy firmware never resent it after a restart.
             if (!header.revision || !messaging::pendingStatus(header.status)) continue;
-            if (found) result.more = true;
-            if (found && !less(key, result.key)) continue;
-            found = true; selected = header; result.key = key;
+            memcpy(bytes, &header, sizeof(header)); result.length = sizeof(header);
+            result.revision = header.revision; result.key = candidate;
+            result.more = true; result.outcome = Outcome::Committed; return;
         }
-        if (cursor.error != Error::None) { result.error = cursor.error; return; }
+        if (count == PendingLoads) { resumeAt(peer); return; } // This peer may hold more after `after`.
+        char following[33];
+        if (!nextPeer(peerHex, following, scanError)) {
+            if (scanError != Error::None) { result.error = scanError; return; }
+            result.outcome = Outcome::Committed; return;
+        }
+        memcpy(peerHex, following, 33); after = 0;
     }
-    if (scanError != Error::None) { result.error = scanError; return; }
-    if (found) {
-        memcpy(bytes, &selected, sizeof(selected)); result.length = sizeof(selected);
-        result.revision = selected.revision;
-    }
-    result.outcome = Outcome::Committed;
 }
 
 void MessageTransactions::prepared(const Request& request, uint8_t* bytes, size_t length,
@@ -1183,6 +1215,7 @@ void MessageTransactions::trim(const Request& request, Result& result) {
             if (count <= limit || !selected) break;
             const size_t needed = std::min(selected, count - limit); bool progress = false;
             for (size_t index = 0; index < needed; ++index) {
+                StorageLease::yieldToOwner();
                 key = oldest[index]; StoredRecordHeader header;
                 if (load(key, document, header) != Error::None) continue;
                 if (target == 0 && _external && _sd && _sd->isReady() && !mirrorVerified(key, document, header, result))

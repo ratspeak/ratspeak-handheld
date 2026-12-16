@@ -454,7 +454,8 @@ void RustLxmfEngine::settleStorage(Ticket ticket) {
         else if (result.outcome != Outcome::Committed) {
             value->error = result.error; value->nextAttempt = _d.clock->nowMs() + TX_RETRY_MS;
         } else if (!result.length) {
-            if(_recoverAgain) {_recoverAgain=false;_recoveryCursor={};value->phase=Phase::Query;}
+            if (result.more) {_recoveryCursor = result.key; value->phase = Phase::Query;} // The scan goes on.
+            else if(_recoverAgain) {_recoverAgain=false;_recoveryCursor={};value->phase=Phase::Query;}
             else {_recovering = false; value->phase = Phase::Settled;}
         } else {
             _recoveryCursor = result.key;

@@ -76,6 +76,7 @@ void MessageTransactions::reclaim(const Request& request, Result& result) {
     uint8_t touched[8][16]; size_t peersTouched = 0;
     bool reached = false;
     for (size_t index = 0; index < selected && !reached; ++index) {
+        StorageLease::yieldToOwner();
         const RecordKey& key = oldest[index];
         after = {key.counter, key.incoming};
         StoredRecordHeader header;
