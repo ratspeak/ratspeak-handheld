@@ -104,7 +104,7 @@ Code Controller::command(const Command& command,sm::Command send) {
         if(!(_status.capabilities&1)) return Code::MicrophoneUnavailable;
         if(command.action==Action::Record && _draft.state==sm::State::Ready) return Code::Invalid;
         if(command.stopEpoch==UINT32_MAX || command.stopEpoch!=_d.audio->cancellationEpoch()) return Code::Stale;
-        _epoch=command.stopEpoch;_started=_now;_stopping=false;_written=0;_packet={};_status.frames=0;
+        _epoch=command.stopEpoch;_started=_now;_stopping=false;_written=0;_appending=0;_packet={};_status.frames=0;
         // Record again is an explicit delete confirmation. Commit that deletion
         // before a new recording, so cancellation/failure cannot revive the clip.
         _work=command.action==Action::Replace?Work::ClearReplace:Work::Begin;
@@ -154,9 +154,14 @@ void Controller::submit() {
     case Work::Inspect: submission=_d.store->requestMemo(Op::MemoRead,command,nullptr,0,sizeof(sm::Snapshot));break;
     case Work::Begin:
         command.offset=_draft.workingRevision;submission=_d.store->requestMemo(Op::MemoBegin,command);break;
-    case Work::Append:
+    case Work::Append: {
+        // Everything recorded so far in one save; the queue copies it at submission.
+        const uint8_t* pending=nullptr;
+        _appending=uint16_t(std::min(_d.audio->pendingMemo(pending),sm::AppendBytes));
+        if(!_appending) {_work=Work::None;return;}
         command.revision=_draft.workingRevision;command.offset=_written;
-        submission=_d.store->requestMemo(Op::MemoAppend,command,_packet.bytes,_packet.length);break;
+        submission=_d.store->requestMemo(Op::MemoAppend,command,pending,_appending);break;
+    }
     case Work::Seal: case Work::Cancel:
         command.revision=_draft.workingRevision;
         submission=_d.store->requestMemo(_work==Work::Seal?Op::MemoSeal:Op::MemoCancel,command);break;
@@ -250,13 +255,11 @@ void Controller::settle() {
         if(_stopping || _closed || _epoch!=_d.audio->cancellationEpoch()) _work=Work::Cancel;
         break;
     case Work::Append:
-        // A pending append owns its payload until settlement. fail() clears the
-        // controller copy while that write can still succeed; its length no
-        // longer describes the submitted payload. Retain the initiating error
-        // and let cancellation retire the committed working draft.
+        // After a failure the audio buffer may already be gone. Retain the initiating
+        // error and let cancellation retire the committed working draft.
         if(_failure!=Code::Ok) break;
-        if(snapshot.workingLength!=_written+_packet.length) {fail(Code::Interrupted);break;}
-        _written=snapshot.workingLength;_packet={};break;
+        if(snapshot.workingLength!=_written+_appending) {fail(Code::Interrupted);break;}
+        _written=snapshot.workingLength;_d.audio->consumeMemo(_appending);_appending=0;break;
     case Work::Seal: case Work::Clear: review();break;
     case Work::ClearReplace:
         _status.length=0;_status.frames=0;
@@ -325,8 +328,8 @@ void Controller::audio() {
     }
     if(_recording) {
         if(status.finished && !_ticket.valid() && _work==Work::None && _failure==Code::Ok) {
-            if(!_packet.length) _d.audio->take(_packet);
-            if(_packet.length) _work=Work::Append;
+            const uint8_t* pending=nullptr;
+            if(_d.audio->pendingMemo(pending)) _work=Work::Append;
         }
         if(status.finished && !_ticket.valid() && _work==Work::None) {
             if(!_d.audio->drained()) return;

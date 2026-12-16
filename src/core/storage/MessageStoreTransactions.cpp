@@ -118,7 +118,7 @@ MessageStore::Submission MessageStore::requestAudio(const RecordKey& key, uint32
 
 MessageStore::Submission MessageStore::requestMemo(Operation op, const memo::Command& command,
     const uint8_t* chunk, size_t length, uint16_t capacity) {
-    if (!memo::operation(op) || length > memo::ChunkBytes || length % memo::FrameBytes ||
+    if (!memo::operation(op) || length > memo::AppendBytes || length % memo::FrameBytes ||
         (length && (!chunk || op != Operation::MemoAppend)) ||
         (op == Operation::MemoAppend && !length) || capacity < sizeof(memo::Snapshot) ||
         !std::isfinite(command.timestamp) || command.policy > handheld::messaging::DeliveryPolicy::Always)

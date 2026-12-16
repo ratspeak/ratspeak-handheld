@@ -7,6 +7,8 @@ namespace handheld::storage::memo {
 constexpr uint8_t Mode = 0x03;
 constexpr size_t FrameBytes = 4, FrameMs = 40;
 constexpr size_t RecordBytes = 1500, PlaybackBytes = 3000, ChunkBytes = 256;
+// One append carries everything recorded so far, so a clip is saved in one rewrite after Stop.
+constexpr size_t AppendBytes = RecordBytes;
 
 enum class State : uint8_t { Empty, Recording, Ready, Promoting, Sent };
 

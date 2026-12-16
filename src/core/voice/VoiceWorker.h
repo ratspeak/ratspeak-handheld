@@ -30,6 +30,8 @@ public:
     void volume(uint8_t) override;
     bool receive(const Encoded&) override;
     bool take(Encoded&) override;
+    size_t pendingMemo(const uint8_t*& bytes) override;
+    void consumeMemo(size_t length) override;
 #else
     // SDK seam for host protocol/UI tests. Hardware qualification uses the
     // actual Arduino implementation and separate audio-worker concurrency tests.

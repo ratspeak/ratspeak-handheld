@@ -71,5 +71,9 @@ public:
     virtual void volume(uint8_t value) = 0;
     virtual bool receive(const Encoded&) = 0;
     virtual bool take(Encoded&) = 0;
+    // A finished memo recording, read in place: the bytes not yet saved. consumeMemo clears the
+    // first `length` of them once they are saved.
+    virtual size_t pendingMemo(const uint8_t*& bytes) { bytes = nullptr; return 0; }
+    virtual void consumeMemo(size_t) {}
 };
 }

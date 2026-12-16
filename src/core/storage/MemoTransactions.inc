@@ -217,7 +217,7 @@ void MessageTransactions::memoTransaction(const Request& request, uint8_t* bytes
     using memo::State;
     capacity = std::min(capacity, size_t(request.readCapacity));
     if (capacity < sizeof(memo::Snapshot) || request.key.incoming || request.key.counter ||
-        length > memo::ChunkBytes || length % memo::FrameBytes ||
+        length > memo::AppendBytes || length % memo::FrameBytes ||
         (length && request.operation != Operation::MemoAppend) ||
         (request.operation == Operation::MemoAppend && !length) || !std::isfinite(request.timestamp) ||
         request.deliveryPolicy > messaging::DeliveryPolicy::Always) { result.error = Error::InvalidRecord; return; }
@@ -325,8 +325,11 @@ void MessageTransactions::memoTransaction(const Request& request, uint8_t* bytes
             const size_t at = request.peerGeneration;
             if (at < work.length() && length <= work.length() - at) {
                 uint8_t previous[memo::ChunkBytes];
-                if (!memoVerify(workFile, work, previous, at, length)) { result.error = Error::Verify; return; }
-                if (memcmp(previous, bytes, length)) { result.error = Error::Stale; return; }
+                for (size_t done = 0; done < length; done += sizeof previous) {
+                    const size_t n = std::min(sizeof previous, length - done);
+                    if (!memoVerify(workFile, work, previous, at + done, n)) { result.error = Error::Verify; return; }
+                    if (memcmp(previous, bytes + done, n)) { result.error = Error::Stale; return; }
+                }
                 result.duplicate = true; publish(); return;
             }
             if (at != work.length() || length > memo::RecordBytes - at) { result.error = Error::InvalidRecord; return; }

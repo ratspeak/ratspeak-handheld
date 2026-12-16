@@ -211,19 +211,24 @@ bool VoiceWorker::receive(const Encoded& packet) {
     i->rx[(i->rxHead+i->rxCount)%3]=packet;++i->rxCount;
     portEXIT_CRITICAL(&i->mux);return true;
 }
-bool VoiceWorker::take(Encoded& packet) {
-    auto* i=_impl;if(!i) return false;
+size_t VoiceWorker::pendingMemo(const uint8_t*& bytes) {
+    bytes=nullptr;auto* i=_impl;if(!i) return 0;
+    size_t length=0;
     portENTER_CRITICAL(&i->mux);
-    if(i->use==AudioUse::MemoRecord) {
-        const bool have=i->status.finished && i->status.error==Code::Ok && !i->stop && i->memoOffset<i->memoLength;
-        if(have) {
-            packet={};packet.generation=i->generation;
-            packet.length=uint16_t(std::min(size_t(80),size_t(i->memoLength-i->memoOffset)));
-            memcpy(packet.bytes,i->memo+i->memoOffset,packet.length);
-            clear(i->memo+i->memoOffset,packet.length);i->memoOffset+=packet.length;
-        }
-        portEXIT_CRITICAL(&i->mux);return have;
-    }
+    // The finished worker no longer writes the buffer; only drained() frees it.
+    if(i->use==AudioUse::MemoRecord && i->status.finished && i->status.error==Code::Ok && !i->stop &&
+        i->memo && i->memoOffset<i->memoLength) {bytes=i->memo+i->memoOffset;length=i->memoLength-i->memoOffset;}
+    portEXIT_CRITICAL(&i->mux);return length;
+}
+void VoiceWorker::consumeMemo(size_t length) {
+    auto* i=_impl;if(!i) return;
+    portENTER_CRITICAL(&i->mux);
+    if(i->memo && length<=size_t(i->memoLength-i->memoOffset)) {clear(i->memo+i->memoOffset,length);i->memoOffset+=length;}
+    portEXIT_CRITICAL(&i->mux);
+}
+bool VoiceWorker::take(Encoded& packet) {
+    auto* i=_impl;if(!i || i->use==AudioUse::MemoRecord) return false;
+    portENTER_CRITICAL(&i->mux);
     const bool have=i->txCount;
     if(have) {packet=i->tx[i->txHead];clear(&i->tx[i->txHead],sizeof packet);i->txHead=(i->txHead+1)%3;--i->txCount;}
     portEXIT_CRITICAL(&i->mux);return have;
