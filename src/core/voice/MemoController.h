@@ -24,6 +24,8 @@ public:
     void configureRetention(uint8_t);
     bool drained() const;
     const Status& status() const { return _status; }
+    // Frames the last playback put out, counted by the audio worker at its end (diagnostics).
+    uint16_t playedFrames() const { return _playedFrames; }
 private:
     enum class Work : uint8_t { None, Inspect, Begin, Append, Seal, Cancel, Promote, Clear, Message, Clip, Retry, ClearReplace, Fresh, Expire };
     void phase(Phase, Code = Code::Ok);
@@ -48,7 +50,7 @@ private:
     Work _work = Work::None;
     messaging::DeliveryPolicy _policy = messaging::DeliveryPolicy::DirectOnly;
     Code _failure = Code::Ok;
-    uint16_t _resumeFrame = 0, _appending = 0;
+    uint16_t _resumeFrame = 0, _appending = 0, _playedFrames = 0;
     uint8_t _configuredVolume = 70;
     bool _accepting = false, _audioOwned = false, _recording = false, _stopping = false, _closed = false;
     bool _conversation = false, _ending = false, _pausing = false, _playOnOpen = false, _sealed = false;

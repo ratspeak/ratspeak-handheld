@@ -800,12 +800,14 @@ void ProtocolRuntime::logPlayback() {
     const auto& memo = _memos.status();
     if (memo.phase == handheld::memo::Phase::Playing) {
         const auto audio = _voiceAudio.status();
-        if (audio.generation) _playback = {audio.frames, audio.decodeUs, audio.lateDecodes, audio.decodeLagUs, true};
+        if (audio.generation) _playback = {audio.decodeUs, audio.lateDecodes, audio.decodeLagUs, true};
         return;
     }
     if (!_playback.active) return;
-    Serial.printf("[MEMO] playback end frames=%lu/%u decode_max_us=%lu late=%lu lag_max_us=%lu reason=%u\n",
-                  (unsigned long)_playback.frames, unsigned(memo.length / 4), (unsigned long)_playback.decodeMaxUs,
+    // Frames as the worker counted them at its end: it credits the last ones only once their
+    // DMA drain completes, after the last sample taken here while playing.
+    Serial.printf("[MEMO] playback end frames=%u/%u decode_max_us=%lu late=%lu lag_max_us=%lu reason=%u\n",
+                  unsigned(_memos.playedFrames()), unsigned(memo.length / 4), (unsigned long)_playback.decodeMaxUs,
                   (unsigned long)_playback.late, (unsigned long)_playback.lagMaxUs, unsigned(memo.reason));
     _playback = {};
 }

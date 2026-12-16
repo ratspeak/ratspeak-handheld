@@ -350,7 +350,7 @@ void Controller::audio() {
         if(!_stopping && _failure==Code::Ok && !_packet.length && !_ticket.valid() && _work==Work::None && _offset<_status.length)
             _work=Work::Clip;
         if(status.finished && !_ticket.valid()) {
-            _work=Work::None;_packet={};
+            _work=Work::None;_packet={};_playedFrames=uint16_t(status.frames);
             if(_d.audio->drained()) {
                 _audioOwned=false;
                 if((_pausing || _resumeFrame) && !_closed && _status.frames<_status.length/sm::FrameBytes) {
