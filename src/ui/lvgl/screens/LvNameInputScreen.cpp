@@ -78,6 +78,9 @@ void LvNameInputScreen::createUI(lv_obj_t* parent) {
     lv_obj_align(prompt, LV_ALIGN_TOP_MID, 0, 64);
 
     _textarea = lv_textarea_create(parent);
+#if defined(RSATTAKY)
+    ScreenKeyboard::bind(_textarea);
+#endif
     lv_obj_set_size(_textarea, 252, 36);
     lv_obj_align(_textarea, LV_ALIGN_TOP_MID, 0, 102);
     lv_textarea_set_max_length(_textarea, MAX_NAME_LEN);

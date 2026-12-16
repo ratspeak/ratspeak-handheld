@@ -97,6 +97,9 @@ void LvMessagesScreen::renderRrc() {
                 lv_textarea_set_insert_replace(self->_rrcText,"");
         },LV_EVENT_INSERT,this);
         lv_group_add_obj(LvInput::group(),_rrcText);
+#if defined(RSATTAKY)
+        ScreenKeyboard::bind(_rrcText);
+#endif
         if (_rrc.navigation.page()==handheld::ui::RrcNavigation::Page::RoomKey) {
             // Keep one owned plaintext buffer; password mode makes an additional
             // untracked copy in LVGL. The whole form is wiped on submit/exit.

@@ -29,6 +29,12 @@ public:
     bool handleLongPress() override;
 
     const char* title() const override { return "Peers"; }
+#if defined(RSATTAKY)
+    ScreenKeyboard::TextField textField() const override {
+        if (_actionState != NodeAction::NICKNAME_INPUT) return {};
+        return {"Nickname", _nicknameText.c_str()};
+    }
+#endif
 
 private:
     handheld::ServiceClient* _service = nullptr;

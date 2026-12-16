@@ -475,6 +475,10 @@ int SX1262::endPacket(bool async) {
     _txBudgetMs = handheld::radio_timing::transmitTimeoutMs(airtime);
     uint8_t timeout[3] = {0};
     _txStartMs = millis();
+#if defined(RSATTAKY)
+    // A host-driven receive enable must be low while DIO2 selects transmit.
+    if (_rxen != -1) digitalWrite(_rxen, LOW);
+#endif
     executeOpcode(OP_TX_6X, timeout, 3);
     // BUSY falls after the TX transition/PA ramp. Admission must not report
     // a physical start when that transition failed. XOSC is already running.
@@ -851,6 +855,9 @@ void SX1262::standby() {
 
 void SX1262::sleep() {
     standby();
+#if defined(RSATTAKY)
+    if (_rxen != -1) digitalWrite(_rxen, LOW);
+#endif
     // Warm sleep retains the programmed modem tuple for a later wake-up.
     uint8_t byte = 0x04;
     executeOpcode(OP_SLEEP_6X, &byte, 1);

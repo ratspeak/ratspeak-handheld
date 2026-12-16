@@ -90,4 +90,7 @@ enum class SettingId : uint8_t {
     PropagationSync,
     StorageHistory,
     Stamps,
+#if defined(RSATTAKY)
+    TestAlert,
+#endif
 };

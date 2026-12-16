@@ -36,6 +36,13 @@ public:
     void setBackCallback(BackCallback cb) { _onBack = cb; }
 
     const char* title() const override { return "Chat"; }
+#if defined(RSATTAKY)
+    ScreenKeyboard::TextField textField() const override {
+        if (!_textarea || _sendOverlay || hasReadFocus() || (_rrcMode && (!_rrcLoaded || !rrcWritable())) ||
+            lv_obj_has_flag(_inputRow, LV_OBJ_FLAG_HIDDEN)) return {};
+        return {"Message", _inputText.c_str(), ScreenKeyboard::Mode::Chat};
+    }
+#endif
 
 private:
     using RrcTools=handheld::ui::RrcMessageMenu;

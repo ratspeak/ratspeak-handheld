@@ -15,13 +15,23 @@ public:
     LGFX_Board() {
         // SPI bus config
         auto cfg_bus = _bus.config();
+#if defined(RSATTAKY)
+        cfg_bus.spi_host = TFT_SPI_HOST;
+#else
         cfg_bus.spi_host = SPI2_HOST;
+#endif
         cfg_bus.spi_mode = 0;
         cfg_bus.freq_write = TFT_SPI_FREQ;
         cfg_bus.freq_read = 16000000;
+#if defined(RSATTAKY)
+        cfg_bus.pin_sclk = TFT_SCK;
+        cfg_bus.pin_miso = TFT_MISO;
+        cfg_bus.pin_mosi = TFT_MOSI;
+#else
         cfg_bus.pin_sclk = SPI_SCK;
         cfg_bus.pin_miso = SPI_MISO;
         cfg_bus.pin_mosi = SPI_MOSI;
+#endif
         cfg_bus.pin_dc = TFT_DC;
         _bus.config(cfg_bus);
         _panel.setBus(&_bus);

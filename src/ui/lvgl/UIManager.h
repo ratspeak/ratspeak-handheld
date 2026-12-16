@@ -5,6 +5,9 @@
 #include "LvTabBar.h"
 #include "LvVoicePanel.h"
 #include "hal/Keyboard.h"
+#if defined(RSATTAKY)
+#include "input/ScreenKeyboard.h"
+#endif
 
 // LVGL screen base class
 class LvScreen {
@@ -17,6 +20,9 @@ public:
     virtual void onExit() {}
     virtual bool handleKey(const KeyEvent& event) { return false; }
     virtual bool handleLongPress() { return false; }
+#if defined(RSATTAKY)
+    virtual ScreenKeyboard::TextField textField() const { return {}; }
+#endif
     virtual const char* title() const = 0;
 
     lv_obj_t* screen() const { return _screen; }

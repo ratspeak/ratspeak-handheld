@@ -14,7 +14,7 @@ public:
         uint32_t internalFree=0,largest=0,requiredFree=0,requiredBlock=0,codecBytes=0;
     };
     uint32_t cancellationEpoch() const override { return stopEpoch(); }
-#ifdef ARDUINO
+#if defined(ARDUINO) && !defined(RSATTAKY)
     static void keepInputAlive();
     static MemoryStatus memoryStatus();
     uint8_t capabilities() const override;

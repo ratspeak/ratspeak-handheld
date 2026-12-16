@@ -1,7 +1,7 @@
 #include "protocol/RustEntropy.h"
 #include "protocol/RustStampWork.h"
 #include "config/BoardConfig.h"
-#if defined(RSDECK) || defined(RSM9)
+#if defined(RSDECK) || defined(RSM9) || defined(RSATTAKY)
 #include "runtime/LvglApplication.h"
 #include "LvMemory.h"
 #include "runtime/FactoryResetRecovery.h"
@@ -35,6 +35,9 @@
 #include "hal/Power.h"
 #if defined(RSM9)
 #include "hal/GnssPower.h"
+#endif
+#if defined(RSATTAKY)
+#include "hal/LoraModule.h"
 #endif
 #if HAS_GPS
 #include "hal/GPSManager.h"
@@ -430,7 +433,7 @@ void handheld::lvgl_application::setup() {
     Power::enablePeripherals();
 
     // Step 2: Serial
-#if (ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE) || defined(RSM9)
+#if (ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE) || defined(RSM9) || defined(RSATTAKY)
     // Fit an entire semantic reply plus ordinary logs before any writer starts.
     // HWCDC's default 256-byte queue forces large replies through its lossy
     // disconnected fallback or blocking drain path.
@@ -442,7 +445,7 @@ void handheld::lvgl_application::setup() {
 #endif
 #endif
     Serial.begin(SERIAL_BAUD);
-#if (ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE) || defined(RSM9)
+#if (ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE) || defined(RSM9) || defined(RSATTAKY)
     if (!remoteUiTxReady) {
         remoteUi.close();
         Serial.println("[SERIAL] Serial UI unavailable: TX queue allocation failed");
@@ -459,6 +462,9 @@ void handheld::lvgl_application::setup() {
 #endif
     Serial.printf("  Protocol: %s\n", backend->backendName());
     Serial.println("=================================");
+#if defined(RSATTAKY)
+    attaky::reportLoraModule();
+#endif
 
     esp_reset_reason_t reason = esp_reset_reason();
     const char* reasonStr = "UNKNOWN";
@@ -503,7 +509,12 @@ void handheld::lvgl_application::setup() {
     sharedSPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI);
     // Deassert all slave CS pins to prevent bus contention
     pinMode(LORA_CS, OUTPUT); digitalWrite(LORA_CS, HIGH);
+#if defined(RSATTAKY)
+    const bool hasSdSlot = attaky::hasSdSlot();
+    if (hasSdSlot) { pinMode(SD_CS, OUTPUT); digitalWrite(SD_CS, HIGH); }
+#else
     pinMode(SD_CS, OUTPUT);   digitalWrite(SD_CS, HIGH);
+#endif
     bootTraceStage("i2c-spi");
 
     // Mount flash before radio bring-up so persisted RF settings are used from
@@ -524,6 +535,13 @@ void handheld::lvgl_application::setup() {
     // LovyanGFX's init() later joins the bus via spi_bus_add_device().
     // This avoids any bus re-init dance that would invalidate device handles.
     Serial.println("[BOOT] Initializing radio...");
+#if defined(RSATTAKY)
+    {
+        // The fitted LoRa module decides the clock source and RF switch pin.
+        const auto module = attaky::radioSettings(attaky::loraModule());
+        radio.configureModule(module.tcxo, module.rxen);
+    }
+#endif
     if (flash.resetState() == FlashStore::ResetState::Clear &&
         radio.begin(userConfig.settings().loraFrequency)) {
         radioOnline = true;
@@ -539,6 +557,11 @@ void handheld::lvgl_application::setup() {
     bool sdInitializationFailed = false;
     digitalWrite(LORA_CS, HIGH);
     delay(10);
+#if defined(RSATTAKY)
+    if (!hasSdSlot) {
+        Serial.println("[SD] No card slot on this board");
+    } else
+#endif
     if (sdStore.begin(&sharedSPI, SD_CS)) {
         if (flash.resetState() == FlashStore::ResetState::Clear) {
             sdHadExistingData = sdStore.hasExistingData();
@@ -617,7 +640,12 @@ void handheld::lvgl_application::setup() {
 
     // Step 8: Board keyboard HAL
     const bool keyboardReady = keyboard.begin();
+#if defined(RSATTAKY)
+    Serial.printf("[KEYBOARD] Text input: %s\n", keyboardReady ? "physical" : "on-screen");
+    lvBootScreen.setProgress(0.52f, keyboardReady ? "Keyboard ready" : "On-screen keyboard");
+#else
     lvBootScreen.setProgress(0.52f, keyboardReady ? "Keyboard ready" : "Keyboard unavailable");
+#endif
     // (LVGL boot renders via lv_timer_handler in setProgress)
     bootTraceStage("keyboard-init");
 
@@ -625,6 +653,9 @@ void handheld::lvgl_application::setup() {
     trackball.begin();
     inputManager.begin(&keyboard, &trackball, &touch);
     LvInput::init(&keyboard, &trackball, &touch);
+#elif defined(RSATTAKY)
+    inputManager.begin(&keyboard, &touch);
+    LvInput::init(&keyboard, &touch);
 #else
     inputManager.begin(&keyboard);
     LvInput::init(&keyboard);
@@ -1557,6 +1588,16 @@ void handheld::lvgl_application::loop() {
         const bool frameDue = now - lastLvglTime >= lvglInterval;
         if (powerMgr.isScreenOn() && (inputBurst || frameDue)) {
             lastLvglTime = now;
+#if defined(RSATTAKY)
+            auto* editor = ::ui.getScreen();
+            const bool blocked = !editor || lvVoicePanel.visible() || lvHelpOverlay.isVisible() ||
+                                 lvQrOverlay.isVisible() || lvNoticeOverlay.isVisible();
+            KeyEvent typed{};
+            if (ScreenKeyboard::poll(blocked ? ScreenKeyboard::TextField{} : editor->textField(),
+                                     keyboard.present(), typed)) {
+                editor->handleKey(typed);
+            }
+#endif
             if (inputBurst) LvInput::readyInputFrame(touchSample);
             lv_timer_handler();
         }

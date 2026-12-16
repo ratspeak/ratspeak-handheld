@@ -83,6 +83,15 @@ public:
     void setShowHelpCallback(std::function<void()> cb) { _showHelpCb = cb; }
 
     const char* title() const override { return "Settings"; }
+#if defined(RSATTAKY)
+    ScreenKeyboard::TextField textField() const override {
+        if (_view == SettingsView::PROPAGATION_ENTRY) return {"Propagation node (32 hex)", _propInput};
+        if (_view != SettingsView::ITEM_LIST || !_textEditing || _selectedIdx < 0 ||
+            size_t(_selectedIdx) >= _items.size()) return {};
+        const auto& item = _items[_selectedIdx];
+        return {item.label, _editText.c_str(), ScreenKeyboard::Mode::Edit, item.id == SettingId::WiFiPassword};
+    }
+#endif
     bool firmwareCheckRunning() const { return _fwCheckActive.load(std::memory_order_acquire); }
     void pollFirmwareCheck(); // UI owner: reclaim the completed task before reuse.
 

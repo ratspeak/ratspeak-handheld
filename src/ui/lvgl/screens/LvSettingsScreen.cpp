@@ -14,6 +14,9 @@
 #include "radio/RadioPresets.h"
 #include "screens/LvTimezoneScreen.h"  // For TIMEZONE_TABLE
 #include "audio/AudioNotify.h"
+#if defined(RSATTAKY)
+#include "hal/LoraModule.h"
+#endif
 #include "hal/Power.h"
 #include "transport/WiFiInterface.h"
 #include <Arduino.h>
@@ -109,6 +112,13 @@ String maskedValue(const String& value) {
     for (int i = 0; i < len; i++) masked += '*';
     return masked;
 }
+
+#if defined(RSATTAKY)
+String editingText(SettingId id, const String& text) {
+    if (id == SettingId::WiFiPassword) return maskedValue(text) + "_";
+    return text + "_";
+}
+#endif
 
 size_t selectedWiFiSlot(const UserSettings& s) {
     return s.wifiSTASelected < WIFI_STA_MAX_NETWORKS ? s.wifiSTASelected : 0;
@@ -929,6 +939,26 @@ void LvSettingsScreen::buildItems() {
         [](int v) { return String(v) + "%"; }, 0, 100, 10});
     _items.back().id = SettingId::AlertVolume;
     idx++;
+#if defined(RSATTAKY)
+    {
+        SettingItem test{};
+        test.id = SettingId::TestAlert;
+        test.label = "Test alert";
+        test.type = SettingType::ACTION;
+        test.formatter = [](int) { return String("[Test]"); };
+        test.action = [this]() {
+            if (!_audio) return;
+            _audio->requestMessage();
+            const bool pager = attaky::hasAlerts() && _audio->isEnabled();
+            const char* result = _audio->ledAvailable() ? "Blue LED" : "LED unavailable";
+            if (pager && _audio->ledAvailable()) result = _audio->volume() ? "Blue LED + beep + vibration" : "Blue LED + vibration";
+            else if (pager) result = _audio->volume() ? "Beep + vibration" : "Vibration";
+            if (_ui) _ui->lvStatusBar().showToast(result, 1600);
+        };
+        _items.push_back(test);
+        ++idx;
+    }
+#endif
     _categories.push_back({"Alerts", audioStart, idx - audioStart,
         [&s]() -> String {
             if (!s.audioEnabled) return String("Muted");
@@ -1716,7 +1746,11 @@ void LvSettingsScreen::rebuildItemList() {
             valStr = formatEditedValue(item, _editValue);
             valColor = Theme::WARNING_CLR;
         } else if (_textEditing && selected) {
+#if defined(RSATTAKY)
+            valStr = editingText(item.id, _editText);
+#else
             valStr = _editText + "_";
+#endif
             valColor = Theme::WARNING_CLR;
         } else {
             switch (item.type) {
@@ -2075,7 +2109,11 @@ bool LvSettingsScreen::handleKey(const KeyEvent& event) {
                 auto& item = _items[_selectedIdx];
                 auto updateEditLabel = [this]() {
                     if (_editValueLbl) {
+#if defined(RSATTAKY)
+                        String display = editingText(_items[_selectedIdx].id, _editText);
+#else
                         String display = _editText + "_";
+#endif
                         lv_label_set_text(_editValueLbl, display.c_str());
                         lv_obj_align(_editValueLbl, LV_ALIGN_RIGHT_MID, -8, 0);
                     }

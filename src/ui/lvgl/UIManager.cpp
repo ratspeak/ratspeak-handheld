@@ -44,6 +44,9 @@ void UIManager::begin() {
 
 void UIManager::setScreen(LvScreen* screen) {
     if (_currentLvScreen == screen) return;
+#if defined(RSATTAKY)
+    ScreenKeyboard::close();
+#endif
     handheld::voice::VoiceInput::instance().cancel();
     if(_voicePanel && _voicePanel->visible()) _voicePanel->hide();
     const char* fromTitle = _currentLvScreen ? _currentLvScreen->title() : "none";

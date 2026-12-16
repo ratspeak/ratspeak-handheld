@@ -438,6 +438,9 @@ void LvMessageView::createUI(lv_obj_t* parent) {
     lv_obj_clear_flag(_inputRow, LV_OBJ_FLAG_SCROLLABLE);
 
     _textarea = lv_textarea_create(_inputRow);
+#if defined(RSATTAKY)
+    ScreenKeyboard::bind(_textarea);
+#endif
     lv_obj_set_size(_textarea, Theme::CONTENT_W - kComposerButtonW - 12, 23);
     lv_obj_align(_textarea, LV_ALIGN_LEFT_MID, 0, 0);
     lv_textarea_set_one_line(_textarea, true);
